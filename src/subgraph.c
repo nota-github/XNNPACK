@@ -2455,6 +2455,12 @@ static bool convert_gemm_to_qduint8(
   return convert_to_qu8;
 }
 
+static bool is_mixed_fp16_fp32(enum xnn_datatype source,
+                               enum xnn_datatype output) {
+  return (source == xnn_datatype_fp16 && output == xnn_datatype_fp32) ||
+         (source == xnn_datatype_fp32 && output == xnn_datatype_fp16);
+}
+
 static bool can_convert_value_to_qduint8(
     const struct xnn_subgraph* subgraph,
     uint32_t value_id,
@@ -2486,9 +2492,16 @@ static bool can_convert_value_to_qduint8(
 
     switch (consumer->type) {
       case xnn_node_type_batch_matrix_multiply:
+      case xnn_node_type_fully_connected:
+        // Unsigned kernel support depends on output precision (e.g. QB4W).
+        if (is_mixed_fp16_fp32(
+                input_datatype,
+                subgraph->values[consumer->outputs[0]].datatype)) {
+          return false;
+        }
+        break;
       case xnn_node_type_convolution_2d:
       case xnn_node_type_deconvolution_2d:
-      case xnn_node_type_fully_connected:
         break;
       default:
         return false;
@@ -4271,27 +4284,27 @@ enum xnn_status xnn_subgraph_optimize_packed_lhs(xnn_subgraph_t subgraph,
               }
             }
             break;
-          case xnn_datatype_qdint8:
-            // We may inline the `qdint8` packing regardless of whether we have
-            // a specialized `qpint8` kernel or not.
+          case xnn_datatype_qdint8: {
+            enum xnn_datatype source_datatype = xnn_datatype_invalid;
+            if (input_value->producer != XNN_INVALID_NODE_ID) {
+              const struct xnn_node* producer =
+                  &subgraph->nodes[input_value->producer];
+              if (producer->type == xnn_node_type_convert) {
+                source_datatype =
+                    subgraph->values[producer->inputs[0]].datatype;
+              }
+            }
+            // QD8 and QP8 packers infer the source type from the output.
+            if (is_mixed_fp16_fp32(source_datatype, output_datatype)) {
+              continue;
+            }
             assumed_datatype = xnn_datatype_qdint8;
             if (output_datatype == xnn_datatype_fp16) {
-              // The QP8/F16 packer consumes the convert's original FP16 input.
-              if (input_value->producer != XNN_INVALID_NODE_ID) {
-                const struct xnn_node* producer =
-                    &subgraph->nodes[input_value->producer];
-                const bool converts_from_fp16 =
-                    producer->type == xnn_node_type_convert &&
-                    subgraph->values[producer->inputs[0]].datatype ==
-                        xnn_datatype_fp16;
-                const bool has_qc8w_weights =
-                    kernel_datatype == xnn_datatype_qcint8 &&
-                    (node->flags & XNN_FLAG_TRANSPOSE_WEIGHTS) == 0;
-                if (converts_from_fp16 && has_qc8w_weights &&
-                    (gemm_config = xnn_init_qp8_f16_qc8w_gemm_config()) !=
-                        NULL) {
-                  assumed_datatype = xnn_datatype_qpint8;
-                }
+              if (source_datatype == xnn_datatype_fp16 &&
+                  kernel_datatype == xnn_datatype_qcint8 &&
+                  (node->flags & XNN_FLAG_TRANSPOSE_WEIGHTS) == 0 &&
+                  (gemm_config = xnn_init_qp8_f16_qc8w_gemm_config())) {
+                assumed_datatype = xnn_datatype_qpint8;
               }
             } else if (output_datatype == xnn_datatype_fp32) {
               switch (kernel_datatype) {
@@ -4349,6 +4362,7 @@ enum xnn_status xnn_subgraph_optimize_packed_lhs(xnn_subgraph_t subgraph,
               }
             }
             break;
+          }
           default:
             // If none of the above happened, do nothing for this node.
             continue;

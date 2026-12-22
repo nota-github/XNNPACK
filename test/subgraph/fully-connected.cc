@@ -1181,6 +1181,57 @@ TEST(FullyConnectedQD8F16QC4W, static_b) {
 TEST(FullyConnectedQD8F16QC8W, static_b) {
   TestStaticB<xnn_float16, qcint8, float>(/*convert_to=*/xnn_datatype_qdint8);
 }
+
+#ifndef XNNPACK_USE_YNNPACK
+TEST(FullyConnectedQD8F16QC8W, fp32_input) {
+  TestStaticB<float, qcint8, float, xnn_float16>(
+      xnn_datatype_qdint8, no_blockwise,
+      StaticBTestConfig::kForceInlineLhsPacking);
+}
+
+TEST(FullyConnectedQD8F16QB4W, fp32_input) {
+  TestStaticB<float, qcint4, float, xnn_float16, xnn_bfloat16>(
+      xnn_datatype_qdint8, /*block_size=*/32,
+      StaticBTestConfig::kForceInlineLhsPacking);
+}
+
+TEST(FullyConnectedQD8, keep_convert_for_mixed_precision) {
+  ASSERT_EQ(xnn_status_success, xnn_initialize(nullptr));
+  for (const auto input_type : {xnn_datatype_fp16, xnn_datatype_fp32}) {
+    const auto output_type =
+        input_type == xnn_datatype_fp16 ? xnn_datatype_fp32 : xnn_datatype_fp16;
+    for (const uint32_t flags : {0, XNN_FLAG_NO_INLINED_LHS_PACKING}) {
+      SCOPED_TRACE(testing::Message()
+                   << "input_type=" << input_type << ", flags=" << flags);
+      const float scales[] = {0.5f, 0.75f, 1.0f};
+      int8_t weights[12] = {};
+      SubgraphTester graph(3);
+      uint32_t qd_id = XNN_INVALID_VALUE_ID;
+      graph.AddInputTensor({2, 4}, input_type, 0)
+          .AddInternalDynamicallyQuantizedTensor(
+              {2, 4}, xnn_datatype_qdint8, /*num_nonbatch_dims=*/1, &qd_id)
+          .AddConvert(0, qd_id)
+          .AddStaticChannelwiseQuantizedTensor(
+              {3, 4}, /*channel_dim=*/0, xnn_datatype_qcint8, scales,
+              /*external_id=*/1, /*flags=*/0, weights)
+          .AddOutputTensor({2, 3}, output_type, 2)
+          .AddFullyConnected(qd_id, 1, XNN_INVALID_VALUE_ID, 2)
+          .Optimize(flags);
+
+      // FP16 fallback can insert a conversion after the fully connected node.
+      const xnn_value* qd = graph.Value(qd_id);
+      ASSERT_TRUE(qd->datatype == xnn_datatype_qdint8 ||
+                  qd->datatype == xnn_datatype_qduint8);
+      ASSERT_LT(qd->first_consumer, graph.NumNodes());
+      const xnn_node* fc = graph.Node(qd->first_consumer);
+      ASSERT_EQ(fc->type, xnn_node_type_fully_connected);
+      EXPECT_EQ(fc->inputs[0], qd_id);
+      EXPECT_EQ(fc->flags & XNN_FLAG_INLINE_LHS_PACKING, 0);
+    }
+  }
+}
+#endif  // XNNPACK_USE_YNNPACK
+
 TEST(FullyConnectedQD8F32QC4W, static_b) {
   TestStaticB<float, qcint4, float>(/*convert_to=*/xnn_datatype_qdint8);
 }
