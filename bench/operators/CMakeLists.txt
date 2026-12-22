@@ -18,6 +18,7 @@ IF(XNNPACK_BUILD_LIBRARY)
       max-pooling
       prelu
       resize-bilinear-nhwc
+      slice-nd
       softmax
       unary)
   FOREACH(BENCH ${LIBRARY_OPERATOR_BENCHMARKS})

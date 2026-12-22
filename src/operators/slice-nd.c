@@ -110,6 +110,12 @@ enum xnn_status xnn_create_slice_nd_x32(
   return create_slice_nd(flags, xnn_operator_type_slice_nd_x32, slice_op_out);
 }
 
+static void copy_slice_rows(void* context, size_t start, size_t rows) {
+  for (size_t i = 0; i < rows; i++) {
+    xnn_compute_slice_1d(context, start + i);
+  }
+}
+
 static enum xnn_status reshape_slice_nd(
     xnn_operator_t slice_op,
     enum xnn_operator_type expected_operator_type,
@@ -269,11 +275,25 @@ static enum xnn_status reshape_slice_nd(
 
   switch (num_normalized_dims) {
     case 1:
-    case 2:
-      slice_op->compute[0].type = xnn_parallelization_type_1d;
-      slice_op->compute[0].task_1d = (pthreadpool_task_1d_t)xnn_compute_slice_1d;
-      slice_op->compute[0].range[0] = normalized_output_shape[XNN_MAX_TENSOR_DIMS - 2];
+    case 2: {
+      struct compute_parameters* compute = &slice_op->compute[0];
+      const size_t rows = normalized_output_shape[XNN_MAX_TENSOR_DIMS - 2];
+      compute->range[0] = rows;
+
+      // Amortize scheduling for short copies without leaving threads idle.
+      const size_t rows_per_tile = 32;
+      const size_t num_threads = pthreadpool_get_threads_count(threadpool);
+      if (num_threads > 1 && slice_op->context.slice.contiguous_size <= 128 &&
+          rows / rows_per_tile >= max(4, num_threads)) {
+        compute->type = xnn_parallelization_type_1d_tile_1d;
+        compute->task_1d_tile_1d = copy_slice_rows;
+        compute->tile[0] = rows_per_tile;
+      } else {
+        compute->type = xnn_parallelization_type_1d;
+        compute->task_1d = (pthreadpool_task_1d_t)xnn_compute_slice_1d;
+      }
       break;
+    }
     case 3:
       slice_op->compute[0].type = xnn_parallelization_type_2d;
       slice_op->compute[0].task_2d = (pthreadpool_task_2d_t) xnn_compute_slice_2d;

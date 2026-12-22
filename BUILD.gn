@@ -1932,6 +1932,11 @@ if (!build_with_chromium && xnnpack_build_all_microkernels) {
     "bench/xx-transposev.cc",
   ]
 
+  xnnpack_benchmark("operator_slice_nd") {
+    sources = [ "bench/operators/slice-nd.cc" ]
+    deps = [ "//third_party/pthreadpool:pthreadpool_standalone" ]
+  }
+
   foreach(benchmark_src, BENCHMARKS) {
     # Strip the file extension and leading directory, convert '-' to '_'
     base_name = string_replace(benchmark_src, "bench/", "")
