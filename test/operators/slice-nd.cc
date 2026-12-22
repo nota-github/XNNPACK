@@ -3,15 +3,21 @@
 // This source code is licensed under the BSD-style license found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <gtest/gtest.h>
+#include <pthreadpool.h>
+
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <utility>
+#include <vector>
 
-#include <gtest/gtest.h>
 #include "include/xnnpack.h"
+#include "src/xnnpack/buffer.h"
 #include "test/operators/slice-operator-tester.h"
 
 constexpr size_t kDim1 = 4;
@@ -357,6 +363,47 @@ TEST(SLICE_ND_X32, slice_2d) {
           .sizes({dim1_size, dim2_size})
           .TestX32();
     }
+  }
+}
+
+TEST(SLICE_ND_X32, multithreaded_reshape_with_partial_tile) {
+  ASSERT_EQ(xnn_status_success, xnn_initialize(nullptr));
+  std::unique_ptr<pthreadpool, decltype(&pthreadpool_destroy)> threadpool(
+      pthreadpool_create(4), pthreadpool_destroy);
+  if (pthreadpool_get_threads_count(threadpool.get()) <= 1) {
+    GTEST_SKIP() << "Single-threaded pthreadpool";
+  }
+
+  xnn_operator_t op = nullptr;
+  ASSERT_EQ(xnn_status_success, xnn_create_slice_nd_x32(0, &op));
+  std::unique_ptr<xnn_operator, decltype(&xnn_delete_operator)> slice_op(
+      op, xnn_delete_operator);
+
+  constexpr size_t input_shape[] = {260, 36};
+  constexpr size_t offsets[] = {1, 2};
+  constexpr size_t rows = 257;
+  xnnpack::Buffer<uint32_t> input(input_shape[0] * input_shape[1],
+                                  xnnpack::XnnExtraBytes);
+  std::iota(input.begin(), input.end(), 1);
+
+  // Switch from tiled to untiled and back, with a single row in the last tile.
+  for (size_t width : {32, 33, 1}) {
+    const size_t sizes[] = {rows, width};
+    std::vector<uint32_t> output(rows * width);
+    std::vector<uint32_t> expected(rows * width);
+    for (size_t i = 0; i < rows; i++) {
+      std::copy_n(input.data() + (offsets[0] + i) * input_shape[1] + offsets[1],
+                  width, expected.data() + i * width);
+    }
+    ASSERT_EQ(xnn_status_success,
+              xnn_reshape_slice_nd_x32(slice_op.get(), 2, input_shape, offsets,
+                                       sizes, threadpool.get()));
+    ASSERT_EQ(
+        xnn_status_success,
+        xnn_setup_slice_nd_x32(slice_op.get(), input.data(), output.data()));
+    ASSERT_EQ(xnn_status_success,
+              xnn_run_operator(slice_op.get(), threadpool.get()));
+    EXPECT_EQ(output, expected) << "width = " << width;
   }
 }
 

@@ -107,6 +107,12 @@ xnnpack_benchmark(
 )
 
 xnnpack_benchmark(
+    name = "slice_nd_bench",
+    srcs = ["slice-nd.cc"],
+    deps = OPERATOR_BENCHMARK_DEPS,
+)
+
+xnnpack_benchmark(
     name = "softmax_bench",
     srcs = [
         "softmax.cc",
