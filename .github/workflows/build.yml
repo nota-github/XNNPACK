@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   cmake-linux-x86_64:
-    runs-on: 'ubuntu-24.04-8core'
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
       image: ghcr.io/google/xnnpack/standard:latest
@@ -58,7 +58,7 @@ jobs:
         run: ccache -s
 
   cmake-linux-aarch64:
-    runs-on: 'arm-ubuntu-arm-22.04-8core'
+    runs-on: ubuntu-22.04-arm
     timeout-minutes: 60
     container:
       image: ghcr.io/google/xnnpack/standard:latest
@@ -96,7 +96,7 @@ jobs:
         run: ccache -s
 
   cmake-linux-armhf:
-    runs-on: arm-ubuntu-arm-22.04-8core
+    runs-on: ubuntu-22.04-arm
     timeout-minutes: 60
     container:
       image: ghcr.io/google/xnnpack/standard:latest
@@ -142,7 +142,7 @@ jobs:
         run: ccache -s
 
   cmake-linux-riscv64:
-    runs-on: 'ubuntu-24.04-16core'
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
       image: ghcr.io/google/xnnpack/riscv:latest
@@ -211,7 +211,7 @@ jobs:
         working-directory: ${{ github.workspace }}/build/windows/arm64
 
   cmake-windows-x64:
-    runs-on: windows-2022-8core
+    runs-on: windows-2022
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
@@ -243,7 +243,7 @@ jobs:
         shell: bash
 
   cmake-windows-x86:
-    runs-on: windows-2022-8core
+    runs-on: windows-2022
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
@@ -275,8 +275,8 @@ jobs:
         shell: bash
 
   gn-windows-x86_64:
-    runs-on: 'windows-2022-8core'
-    timeout-minutes: 30
+    runs-on: windows-2022
+    timeout-minutes: 60
     env:
       DEPOT_TOOLS_WIN_TOOLCHAIN: 0
     steps:
@@ -319,7 +319,7 @@ jobs:
           Set-Content -Path .gclient -Value "
           solutions = [
             { 'name': 'XNNPACK',
-              'url': 'https://github.com/google/XNNPACK',
+              'url': '${{ github.server_url }}/${{ github.repository }}',
               'deps_file': 'DEPS',
               'managed': False,
               'custom_deps': {},
@@ -397,7 +397,7 @@ jobs:
     strategy:
       matrix:
         arch: [arm64, armv7, x86]
-    runs-on: 'ubuntu-24.04-8core'
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
       image: ghcr.io/google/xnnpack/android:latest
@@ -449,8 +449,8 @@ jobs:
         working-directory: ${{ github.workspace }}
 
   gn-linux-arm:
-    runs-on: 'ubuntu-24.04-8core'
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
       CCACHE_SLOPPINESS: time_macros,modules
       CCACHE_DIR: /home/runner/.cache/ccache
@@ -480,7 +480,7 @@ jobs:
           cat <<EOF > .gclient
           solutions = [
             { "name"        : 'xnnpack',
-              "url"         : 'https://github.com/google/XNNPACK',
+              "url"         : '${{ github.server_url }}/${{ github.repository }}',
               "deps_file"   : 'DEPS',
               "managed"     : False,
               "custom_deps" : {
@@ -521,8 +521,8 @@ jobs:
         working-directory: ${{ github.workspace }}/xnnpack
 
   gn-linux-aarch64:
-    runs-on: 'ubuntu-24.04-16core'
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
       CCACHE_SLOPPINESS: time_macros,modules
       CCACHE_DIR: /home/runner/.cache/ccache
@@ -552,7 +552,7 @@ jobs:
           cat <<EOF > .gclient
           solutions = [
             { "name"        : 'xnnpack',
-              "url"         : 'https://github.com/google/XNNPACK',
+              "url"         : '${{ github.server_url }}/${{ github.repository }}',
               "deps_file"   : 'DEPS',
               "managed"     : False,
               "custom_deps" : {
@@ -593,8 +593,8 @@ jobs:
         working-directory: ${{ github.workspace }}/xnnpack
 
   gn-linux-x86_64:
-    runs-on: 'ubuntu-24.04-8core'
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
       CCACHE_SLOPPINESS: time_macros,modules
       CCACHE_DIR: /home/runner/.cache/ccache
@@ -624,7 +624,7 @@ jobs:
           cat <<EOF > .gclient
           solutions = [
             { "name"        : 'xnnpack',
-              "url"         : 'https://github.com/google/XNNPACK',
+              "url"         : '${{ github.server_url }}/${{ github.repository }}',
               "deps_file"   : 'DEPS',
               "managed"     : False,
               "custom_deps" : {
@@ -693,7 +693,7 @@ jobs:
         working-directory: ${{ github.workspace }}/xnnpack
 
   bazel-linux-x86_64-clang-18:
-    runs-on: 'ubuntu-24.04-8core'
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
       image: ghcr.io/google/xnnpack/standard:latest
@@ -760,7 +760,7 @@ jobs:
           key: bazel-clang18-opt-${{ runner.os }}-${{ github.job }}-${{ hashFiles('WORKSPACE', 'WORKSPACE.bazel', 'MODULE.bazel') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   bazel-linux-x86_64-gcc-10:
-    runs-on: 'ubuntu-24.04-8core'
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
       image: ghcr.io/google/xnnpack/standard:latest
@@ -840,7 +840,7 @@ jobs:
           key: bazel-gcc10-opt-${{ runner.os }}-${{ github.job }}-${{ hashFiles('WORKSPACE', 'WORKSPACE.bazel', 'MODULE.bazel') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   bazel-linux-aarch64-clang18:
-    runs-on: 'arm-ubuntu-arm-22.04-8core'
+    runs-on: ubuntu-22.04-arm
     timeout-minutes: 60
     container:
       image: ghcr.io/google/xnnpack/standard:latest
@@ -910,7 +910,7 @@ jobs:
 
   bazel-linux-aarch64-gcc13:
     # This ensures we have solid test coverage for _Float16
-    runs-on: 'arm-ubuntu-arm-22.04-8core'
+    runs-on: ubuntu-22.04-arm
     timeout-minutes: 60
     container:
       image: ghcr.io/google/xnnpack/standard:latest
@@ -982,7 +982,7 @@ jobs:
           key: bazel-gcc13-opt-${{ runner.os }}-${{ github.job }}-${{ hashFiles('WORKSPACE', 'WORKSPACE.bazel', 'MODULE.bazel') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   bazel-linux-aarch64-sme2-qemu:
-    runs-on: "arm-ubuntu-arm-22.04-8core"
+    runs-on: ubuntu-22.04-arm
     timeout-minutes: 60
     container:
       image: ghcr.io/google/xnnpack/sme2:latest
