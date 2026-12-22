@@ -649,6 +649,30 @@ TEST(BatchMatrixMultiplyQD8F32, dont_inline_lhs_static_b) {
 }
 
 #ifndef XNNPACK_USE_YNNPACK
+TEST(BatchMatrixMultiplyQD8F32, fp16_input) {
+  ASSERT_EQ(xnn_status_success, xnn_initialize(nullptr));
+  const float scales[] = {1.0f, 1.0f};
+  int8_t weights[] = {1, 0, 0, 1};
+  SubgraphTester graph(3);
+  uint32_t qd_id = XNN_INVALID_VALUE_ID;
+  graph.AddInputTensor({1, 2, 2}, xnn_datatype_fp16, 0)
+      .AddInternalDynamicallyQuantizedTensor({1, 2, 2}, xnn_datatype_qdint8,
+                                             /*num_nonbatch_dims=*/1, &qd_id)
+      .AddConvert(0, qd_id)
+      .AddStaticChannelwiseQuantizedTensor(
+          {1, 2, 2}, /*channel_dim=*/2, xnn_datatype_qcint8, scales,
+          /*external_id=*/1, /*flags=*/0, weights)
+      .AddOutputTensor({1, 2, 2}, xnn_datatype_fp32, 2)
+      .AddBatchMatrixMultiply(qd_id, 1, 2)
+      .Optimize(/*flags=*/0);
+
+  ASSERT_LT(graph.Value(2)->producer, graph.NumNodes());
+  const xnn_node* bmm = graph.Node(graph.Value(2)->producer);
+  ASSERT_EQ(bmm->type, xnn_node_type_batch_matrix_multiply);
+  EXPECT_EQ(bmm->inputs[0], qd_id);
+  EXPECT_EQ(bmm->packed_input_datatype, xnn_datatype_invalid);
+}
+
 TEST(BatchMatrixMultiplyF32QC8W, static_b) {
   TestStaticB<float, qcint8>();
 }
