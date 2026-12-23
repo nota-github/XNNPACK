@@ -1125,6 +1125,62 @@ TEST(PACK_QD8_F32_QC4W_GEMM_GIO_W, kr_eq_4_nr_eq_2) {
   EXPECT_THAT(packed_weights, ElementsAreArray(expected));
 }
 
+#if XNN_ARCH_ARM64
+void CheckQb4NeonPacking(size_t nc, size_t bl, uint8_t zero_point,
+                         bool has_bias, uint32_t flags = 0) {
+  SCOPED_TRACE(testing::Message()
+               << "nc=" << nc << " bl=" << bl
+               << " zp=" << static_cast<int>(zero_point) << " bias=" << has_bias
+               << " flags=" << flags);
+  constexpr size_t kc = 64;
+  xnn_gemm_config config{};
+  config.nr = 16;
+  config.log2_kr = 3;
+  config.planes = 2;
+  const xnn_qs8_qc4w_packing_params params{1, zero_point};
+  std::vector<uint8_t> weights(nc * kc / 2);
+  for (size_t i = 0; i < weights.size(); ++i) {
+    weights[i] = static_cast<uint8_t>(i * 37 + i / (kc / 2));
+  }
+  std::vector<float> bias(nc);
+  std::iota(bias.begin(), bias.end(), 0.5f);
+  std::vector<xnn_bfloat16> scales(nc * kc / bl, 1.0f);
+  // Each half of the second block contributes half an FP32 ULP at 32.
+  std::fill_n(weights.begin(), kc / 2, zero_point == 0 ? 0x11 : 0x99);
+  scales[1] = 0x1.0p-23f;
+  scales[2] = xnn_bfloat16_from_bits(0x0089);  // Subnormal BF16 after scaling.
+
+  const size_t stride = xnn_packed_stride_qb4_weights_and_biases(
+      &config, kc, bl, kc / 2, sizeof(float));
+  auto pack = [&](xnn_pack_weights_and_biases_fn packer) {
+    std::vector<uint8_t> packed(round_up(nc, config.nr) * stride);
+    packer(flags, &config, kc, nc, /*groups=*/1, bl,
+           flags & XNN_FLAG_TRANSPOSE_WEIGHTS ? nc : kc,
+           has_bias ? bias.data() : nullptr, weights.data(), nullptr, nullptr,
+           0, nullptr, scales.data(), sizeof(float), packed.data(), &params);
+    return packed;
+  };
+  EXPECT_EQ(pack(xnn_pack_qb4_weights_and_biases__neon_x16c8),
+            pack(xnn_pack_qb4_weights_and_biases));
+}
+
+TEST(PACK_QD8_F16_QB4W, neon_x16c8_matches_reference) {
+  for (size_t nc : {16, 17, 31, 32}) {
+    for (uint8_t zero_point : {uint8_t{0}, uint8_t{8}}) {
+      for (bool has_bias : {false, true}) {
+        CheckQb4NeonPacking(nc, 32, zero_point, has_bias);
+      }
+    }
+  }
+}
+
+TEST(PACK_QD8_F16_QB4W, neon_x16c8_fallback) {
+  CheckQb4NeonPacking(15, 32, 8, true);
+  CheckQb4NeonPacking(16, 64, 8, true);
+  CheckQb4NeonPacking(16, 32, 8, true, XNN_FLAG_TRANSPOSE_WEIGHTS);
+}
+#endif  // XNN_ARCH_ARM64
+
 TEST(PACK_QD8_F32_QB4W_GEMM_GOI_W, bl_eq_kc) {
   size_t g = 1;
   size_t nc = 1;
