@@ -26,6 +26,10 @@
 #include "src/xnnpack/pack.h"
 #include "src/xnnpack/unaligned.h"
 
+#if XNN_ARCH_ARM64
+#include <arm_neon.h>
+#endif
+
 #if XNN_ENABLE_KLEIDIAI
 #include "kai/ukernels/matmul/kai_matmul_pack_rhs.h"
 #include "kai/ukernels/matmul/kai_matmul_pack_rhs_types.h"
@@ -2555,6 +2559,148 @@ XNN_NO_SANITIZE_FUNCTION void xnn_pack_qb4_weights_and_biases(
         (const float*)accumulator_init, weights_start);
   }
 }
+
+#if XNN_ARCH_ARM64
+namespace {
+
+static XNN_INLINE int8x16_t sum_qb4_pairs(uint8x16_t weights) {
+  const int8x16_t w = vreinterpretq_s8_u8(weights);
+  return vaddq_s8(vshrq_n_s8(w, 4), vshrq_n_s8(vshlq_n_s8(w, 4), 4));
+}
+
+// Sum each half block separately to preserve the reference rounding order.
+// Each sum of 16 signed nibbles fits in [-128, 112].
+static XNN_INLINE int8x16_t qb4_half_block_sums(const uint8x16_t w[8]) {
+  int8x16_t sums[4];
+  for (size_t i = 0; i < 4; ++i) {
+    sums[i] = vpaddq_s8(sum_qb4_pairs(w[2 * i]), sum_qb4_pairs(w[2 * i + 1]));
+  }
+  return vpaddq_s8(vpaddq_s8(sums[0], sums[1]), vpaddq_s8(sums[2], sums[3]));
+}
+
+static XNN_INLINE void store_qb4_x16c8(uint8_t* dst, const uint8x16_t w[8]) {
+  const uint8x16_t low = vdupq_n_u8(0x0F);
+  // Each packed byte pairs weights eight channels apart.
+  for (size_t i = 0; i < 8; i += 2) {
+    const uint32x4_t x = vreinterpretq_u32_u8(w[i]);
+    const uint32x4_t y = vreinterpretq_u32_u8(w[i + 1]);
+    const uint8x16_t a = vreinterpretq_u8_u32(vtrn1q_u32(x, y));
+    const uint8x16_t b = vreinterpretq_u8_u32(vtrn2q_u32(x, y));
+    const uint8x16_t even = vbslq_u8(low, a, vshlq_n_u8(b, 4));
+    const uint8x16_t odd = vbslq_u8(low, vshrq_n_u8(a, 4), b);
+    vst1q_u8(dst + i * 8, vzip1q_u8(even, odd));
+    vst1q_u8(dst + i * 8 + 16 * 8, vzip2q_u8(even, odd));
+  }
+}
+
+static XNN_INLINE float32x4_t subtract_qb4_sums(float32x4_t correction,
+                                                uint16x4_t scale_bits,
+                                                int16x4_t first,
+                                                int16x4_t second) {
+  const float32x4_t scale = vreinterpretq_f32_u32(vshll_n_u16(scale_bits, 16));
+  correction =
+      vsubq_f32(correction, vmulq_f32(scale, vcvtq_f32_s32(vmovl_s16(first))));
+  return vsubq_f32(correction,
+                   vmulq_f32(scale, vcvtq_f32_s32(vmovl_s16(second))));
+}
+
+static XNN_INLINE uint16x8_t scale_qb4_x16c8(uint16x8_t scales) {
+  // Dividing normal BF16 scales by 16 only changes the exponent unless
+  // the result is subnormal. In that case use the reference rounding.
+  const uint16x8_t exponent = vandq_u16(scales, vdupq_n_u16(0x7F80));
+  if (XNN_LIKELY(vminvq_u16(exponent) >= (5 << 7) &&
+                 vmaxvq_u16(exponent) < (255 << 7))) {
+    return vsubq_u16(scales, vdupq_n_u16(4 << 7));
+  }
+  uint16_t bits[8];
+  vst1q_u16(bits, scales);
+  for (size_t i = 0; i < 8; i++) {
+    bits[i] = math_cvt_bf16_fp32(math_cvt_fp32_bf16(bits[i]) / 16.0f);
+  }
+  return vld1q_u16(bits);
+}
+
+}  // namespace
+
+void xnn_pack_qb4_weights_and_biases__neon_x16c8(
+    uint32_t flags, const struct xnn_gemm_config* gemm_config,
+    size_t input_channels, size_t output_channels, size_t groups,
+    size_t block_size, size_t k_stride, const void* accumulator_init,
+    const void* weights, xnn_init_scale_params_fn init_extra_data0_fn,
+    const void* extra_data0, size_t extra_data0_element_size,
+    xnn_init_scale_params_fn init_extra_data1_fn, const void* extra_data1,
+    size_t extra_data1_element_size, void* packed_weights_ptr,
+    const void* params) {
+  constexpr size_t nr = 16;
+  constexpr size_t block_bytes = 16 + sizeof(uint16_t);
+  assert(gemm_config->nr == nr && gemm_config->log2_kr == 3 &&
+         gemm_config->log2_sr == 0 && gemm_config->planes == 2);
+  const auto* pp = static_cast<const xnn_qs8_qc4w_packing_params*>(params);
+  if (!(flags & XNN_FLAG_TRANSPOSE_WEIGHTS) && groups == 1 &&
+      block_size == 32 && input_channels % 32 == 0 && output_channels >= nr &&
+      pp->input_zero_point == 1 &&
+      (pp->kernel_zero_point == 0 || pp->kernel_zero_point == 8)) {
+    const size_t blocks = input_channels / 32;
+    const size_t stride = blocks * block_bytes + 2 * sizeof(float);
+    const uint8x16_t sign = vdupq_n_u8(pp->kernel_zero_point == 8 ? 0x88 : 0);
+    auto* dst = static_cast<uint8_t*>(packed_weights_ptr);
+    const auto* src = static_cast<const uint8_t*>(weights);
+    const auto* scales = static_cast<const uint8_t*>(extra_data1);
+    const auto* bias = static_cast<const uint8_t*>(accumulator_init);
+    do {
+      for (size_t col = 0; col < nr; col += 8) {
+        float32x4_t sum_lo = vdupq_n_f32(0.0f);
+        float32x4_t sum_hi = vdupq_n_f32(0.0f);
+        for (size_t block = 0; block < blocks; ++block) {
+          uint8x16_t w[8];
+          uint16_t bits[8];
+          for (size_t i = 0; i < 8; ++i) {
+            const size_t index = (col + i) * blocks + block;
+            w[i] = veorq_u8(vld1q_u8(src + index * 16), sign);
+            bits[i] = unaligned_indexed_load_u16(scales, index);
+          }
+          uint8_t* packed_block =
+              dst + nr * (sizeof(float) + block * block_bytes);
+          store_qb4_x16c8(packed_block + col * 8, w);
+          const uint16x8_t scale = vld1q_u16(bits);
+          const int8x16_t sums = qb4_half_block_sums(w);
+          const int16x8_t first =
+              vmovl_s8(vuzp1_s8(vget_low_s8(sums), vget_high_s8(sums)));
+          const int16x8_t second =
+              vmovl_s8(vuzp2_s8(vget_low_s8(sums), vget_high_s8(sums)));
+          sum_lo = subtract_qb4_sums(sum_lo, vget_low_u16(scale),
+                                     vget_low_s16(first), vget_low_s16(second));
+          sum_hi =
+              subtract_qb4_sums(sum_hi, vget_high_u16(scale),
+                                vget_high_s16(first), vget_high_s16(second));
+          vst1q_u8(packed_block + nr * 16 + col * sizeof(uint16_t),
+                   vreinterpretq_u8_u16(scale_qb4_x16c8(scale)));
+        }
+        vst1q_u8(dst + col * sizeof(float), vreinterpretq_u8_f32(sum_lo));
+        vst1q_u8(dst + (col + 4) * sizeof(float), vreinterpretq_u8_f32(sum_hi));
+      }
+      if (bias != nullptr) {
+        memcpy(dst + nr * (stride - sizeof(float)), bias, nr * sizeof(float));
+        bias += nr * sizeof(float);
+      }
+      dst += nr * stride;
+      src += nr * (input_channels / 2);
+      scales += nr * blocks * sizeof(uint16_t);
+      output_channels -= nr;
+    } while (output_channels >= nr);
+    if (output_channels == 0) return;
+    weights = src;
+    extra_data1 = scales;
+    accumulator_init = bias;
+    packed_weights_ptr = dst;
+  }
+  xnn_pack_qb4_weights_and_biases(
+      flags, gemm_config, input_channels, output_channels, groups, block_size,
+      k_stride, accumulator_init, weights, init_extra_data0_fn, extra_data0,
+      extra_data0_element_size, init_extra_data1_fn, extra_data1,
+      extra_data1_element_size, packed_weights_ptr, params);
+}
+#endif  // XNN_ARCH_ARM64
 
 size_t xnn_packed_stride_qu8_weights_and_biases(
     const struct xnn_gemm_config* gemm_config, size_t unused_k,
