@@ -341,6 +341,49 @@ TEST(Deconvolution2DQD8F32QC8W, test) {
   TestImpl<float, qcint8, float>(/*convert_to=*/xnn_datatype_qdint8);
 }
 
+TEST(Deconvolution2D, output_adjustment_with_dilation) {
+  Tensor<float> input({1, 2, 2, 1}, XnnExtraBytes);
+  input.fill(1.0f);
+  Tensor<float> filter({1, 2, 2, 1});
+  filter.fill(1.0f);
+  for (const Adjustment adjustment :
+       {Adjustment{1, 1}, Adjustment{2, 1}, Adjustment{1, 2}}) {
+    const DeconvolutionParams params{
+        Padding{0, 0, 0, 0},        adjustment,     Kernel{2, 2},
+        Upsampling{1, 1},           Dilation{2, 2}, /*groups=*/1,
+        /*group_input_channels=*/1,
+        /*group_output_channels=*/1};
+    SubgraphTester subgraph(3);
+    subgraph.AddInputTensor(4, xnn_datatype_fp32, 0)
+        .AddStaticTensor(filter.extents(), 1, filter.base())
+        .AddOutputTensor(4, xnn_datatype_fp32, 2)
+        .AddDeconvolution2D(params, 0, 1, XNN_INVALID_VALUE_ID, 2);
+    const xnn_status status = subgraph.CreateRuntime();
+    if (status == xnn_status_unsupported_hardware) {
+      GTEST_SKIP();
+    }
+    ASSERT_EQ(status, xnn_status_success);
+    subgraph.ReshapeExternalTensor(input.extents(), input.base(), 0)
+        .ReshapeRuntime();
+    if (adjustment.height == 2 || adjustment.width == 2) {
+      EXPECT_EQ(subgraph.Status(), xnn_status_invalid_parameter);
+      continue;
+    }
+    ASSERT_EQ(subgraph.Status(), xnn_status_success);
+    Tensor<float> output({1, 5, 5, 1});
+    ASSERT_EQ(subgraph.GetExternalTensorShape(2), output.extents());
+    subgraph.SetupExternalTensor(output.base(), 2)
+        .SetupRuntime()
+        .InvokeRuntime();
+    ASSERT_EQ(subgraph.Status(), xnn_status_success);
+    for (size_t y = 0; y < 5; ++y) {
+      for (size_t x = 0; x < 5; ++x) {
+        EXPECT_EQ(output(0, y, x, 0), y < 4 && x < 4 ? 1.0f : 0.0f);
+      }
+    }
+  }
+}
+
 TEST(Deconvolution2D, reshape_rejects_input_channel_mismatch) {
   ASSERT_EQ(xnn_status_success, xnn_initialize(nullptr /* allocator */));
 
