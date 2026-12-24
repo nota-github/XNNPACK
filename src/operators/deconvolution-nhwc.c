@@ -2456,23 +2456,27 @@ static enum xnn_status reshape_deconvolution2d_nhwc(
     return xnn_status_invalid_parameter;
   }
 
-  if (adjustment_height >= deconvolution_op->convolution_op->stride_height) {
-    xnn_log_error("failed to reshape %s operator with %" PRIu32
-                  " height adjustment: height adjustment must be smaller than "
-                  "height stride (%" PRIu32 ")",
+  if (adjustment_height >= deconvolution_op->convolution_op->stride_height &&
+      adjustment_height >= deconvolution_op->convolution_op->dilation_height) {
+    xnn_log_error("failed to reshape %s operator: height adjustment (%" PRIu32
+                  ") must be smaller than stride (%" PRIu32
+                  ") or dilation (%" PRIu32 ")",
                   xnn_operator_type_to_string_v2(deconvolution_op),
                   adjustment_height,
-                  deconvolution_op->convolution_op->stride_height);
+                  deconvolution_op->convolution_op->stride_height,
+                  deconvolution_op->convolution_op->dilation_height);
     return xnn_status_invalid_parameter;
   }
 
-  if (adjustment_width >= deconvolution_op->convolution_op->stride_width) {
-    xnn_log_error("failed to reshape %s operator with %" PRIu32
-                  " width adjustment: width adjustment must be smaller than "
-                  "width stride (%" PRIu32 ")",
+  if (adjustment_width >= deconvolution_op->convolution_op->stride_width &&
+      adjustment_width >= deconvolution_op->convolution_op->dilation_width) {
+    xnn_log_error("failed to reshape %s operator: width adjustment (%" PRIu32
+                  ") must be smaller than stride (%" PRIu32
+                  ") or dilation (%" PRIu32 ")",
                   xnn_operator_type_to_string_v2(deconvolution_op),
                   adjustment_width,
-                  deconvolution_op->convolution_op->stride_width);
+                  deconvolution_op->convolution_op->stride_width,
+                  deconvolution_op->convolution_op->dilation_width);
     return xnn_status_invalid_parameter;
   }
 
