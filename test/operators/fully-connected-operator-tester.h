@@ -2646,41 +2646,25 @@ class FullyConnectedOperatorTester {
           /*m_idx_start=*/0, input.data(),
           /*lhs_stride=*/input_stride() * sizeof(float), input_qp8.data());
 
-      // Compute reference results, without renormalization.
-      std::fill(output_ref.begin(), output_ref.end(), 0.0f);
-      if (transpose_weights()) {
-        for (size_t mi = 0; mi < batch_size(); mi++) {
-          for (size_t ni = 0; ni < output_channels(); ni++) {
-            for (size_t ki = 0; ki < input_channels(); ki++) {
-              const size_t kernel_index = ki * kernel_stride + ni;
-              int8_t kernel_value = kernel[kernel_index];
-              output_ref[mi * output_channels() + ni] +=
-                  xnn_x8_packq_f32qp8_get_dequantized(mi, ki, input_qp8.data(),
-                                                      k, mr_packed, kr, sr) *
-                  static_cast<float>(static_cast<int32_t>(kernel_value));
-            }
-            output_ref[mi * output_channels() + ni] *= kernel_scale[ni];
-            if (has_bias()) {
-              output_ref[mi * output_channels() + ni] += bias[ni];
-            }
+      // Scale once after the integer dot product to avoid cancellation from
+      // rounding each dequantized input and partial sum to float.
+      for (size_t mi = 0; mi < batch_size(); mi++) {
+        const int32_t offset = xnn_x8_packq_f32qp8_get_neg_nudged_zp(
+            mi, input_qp8.data(), k, mr_packed, kr, sr);
+        const double input_scale = xnn_x8_packq_f32qp8_get_recip_scale(
+            mi, input_qp8.data(), k, mr_packed, kr, sr);
+        for (size_t ni = 0; ni < output_channels(); ni++) {
+          int64_t sum = 0;
+          for (size_t ki = 0; ki < k; ki++) {
+            const size_t index = transpose_weights() ? ki * kernel_stride + ni
+                                                     : ni * kernel_stride + ki;
+            const int32_t value = xnn_x8_packq_f32qp8_get_quantized(
+                mi, ki, input_qp8.data(), k, mr_packed, kr, sr);
+            sum += (value + offset) * static_cast<int8_t>(kernel[index]);
           }
-        }
-      } else {
-        for (size_t mi = 0; mi < batch_size(); mi++) {
-          for (size_t ni = 0; ni < output_channels(); ni++) {
-            for (size_t ki = 0; ki < input_channels(); ki++) {
-              const size_t kernel_index = ni * kernel_stride + ki;
-              int8_t kernel_value = kernel[kernel_index];
-              output_ref[mi * output_channels() + ni] +=
-                  xnn_x8_packq_f32qp8_get_dequantized(mi, ki, input_qp8.data(),
-                                                      k, mr_packed, kr, sr) *
-                  static_cast<float>(static_cast<int32_t>(kernel_value));
-            }
-            output_ref[mi * output_channels() + ni] *= kernel_scale[ni];
-            if (has_bias()) {
-              output_ref[mi * output_channels() + ni] += bias[ni];
-            }
-          }
+          output_ref[mi * output_channels() + ni] =
+              static_cast<float>(sum * input_scale * kernel_scale[ni] +
+                                 (has_bias() ? bias[ni] : 0.0f));
         }
       }
 
