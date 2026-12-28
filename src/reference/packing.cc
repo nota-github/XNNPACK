@@ -2979,6 +2979,107 @@ static void xnn_pack_rhs_nxk_qsi4cxp8vsx4sf32bi32_qsx4cx_f32_i32(
 #endif  // XNN_ARCH_ARM64 && ...
 
 #if XNN_ENABLE_KLEIDIAI
+#if XNN_ARCH_ARM64
+extern "C++" {
+namespace {
+
+// Transpose four rows of four 32-bit words into the K-major panel.
+static XNN_INLINE void store_transposed_4x4(uint8_t* dst, size_t stride,
+                                            const uint32x4_t rows[4]) {
+  const uint32x4x2_t ab = vzipq_u32(rows[0], rows[1]);
+  const uint32x4x2_t cd = vzipq_u32(rows[2], rows[3]);
+  for (size_t i = 0; i < 2; ++i) {
+    const uint64x2_t a = vreinterpretq_u64_u32(ab.val[i]);
+    const uint64x2_t b = vreinterpretq_u64_u32(cd.val[i]);
+    vst1q_u8(dst + 2 * i * stride, vreinterpretq_u8_u64(vzip1q_u64(a, b)));
+    vst1q_u8(dst + (2 * i + 1) * stride,
+             vreinterpretq_u8_u64(vzip2q_u64(a, b)));
+  }
+}
+
+template <size_t bits>
+bool try_pack_kai_qc_neon(uint32_t flags, size_t groups, size_t n, size_t k,
+                          size_t nr, size_t kr, size_t sr, const void* weights,
+                          const void* bias, const void* scale,
+                          int32_t zero_point, void* packed_weights) {
+  static_assert(bits == 4 || bits == 8);
+  constexpr bool qc4w = bits == 4;
+  constexpr size_t rows = qc4w ? 8 : 4;
+  constexpr size_t block_bytes = qc4w ? 2 : 4;
+  // KleidiAI pads K to 32. Bound the signed reduction including the INT8
+  // offset.
+  if (groups != 1 || (flags & XNN_FLAG_TRANSPOSE_WEIGHTS) || kr != 4 ||
+      sr != 1 || nr < rows || nr % rows != 0 || n % nr != 0 || k % 32 != 0 ||
+      k > INT32_MAX / (qc4w ? 8 : 128 * 128) || scale == nullptr) {
+    return false;
+  }
+
+  const size_t row_bytes = qc4w ? k / 2 : k;
+  const size_t stride = nr * block_bytes;
+  const auto* src = static_cast<const uint8_t*>(weights);
+  auto* dst = static_cast<uint8_t*>(packed_weights);
+  for (size_t base = 0; base < n; base += nr) {
+    uint8_t* sums = dst + nr * row_bytes;
+    for (size_t j = 0; j < nr; j += rows) {
+      int32_t sum[rows] = {};
+      for (size_t offset = 0; offset < row_bytes; offset += 16) {
+        uint8x16_t data[rows];
+        for (size_t r = 0; r < rows; ++r) {
+          const uint8x16_t raw =
+              vld1q_u8(src + (base + j + r) * row_bytes + offset);
+          if constexpr (qc4w) {
+            // Flipping both sign bits converts offset binary to signed INT4.
+            data[r] = zero_point == 8 ? veorq_u8(raw, vdupq_n_u8(0x88)) : raw;
+            sum[r] += vaddlvq_s8(sum_qb4_pairs(data[r]));
+          } else {
+            data[r] = raw;
+            sum[r] += vaddlvq_s8(vreinterpretq_s8_u8(raw));
+          }
+        }
+        uint8_t* out = dst + offset * nr + j * block_bytes;
+        uint32x4_t words[4];
+        if constexpr (qc4w) {
+          // Pair two 16-bit blocks so both formats use the same transpose.
+          uint32x4_t high[4];
+          for (size_t i = 0; i < 4; ++i) {
+            const uint16x8_t a = vreinterpretq_u16_u8(data[2 * i]);
+            const uint16x8_t b = vreinterpretq_u16_u8(data[2 * i + 1]);
+            words[i] = vreinterpretq_u32_u16(vzip1q_u16(a, b));
+            high[i] = vreinterpretq_u32_u16(vzip2q_u16(a, b));
+          }
+          store_transposed_4x4(out + 4 * stride, stride, high);
+        } else {
+          for (size_t i = 0; i < 4; ++i) {
+            words[i] = vreinterpretq_u32_u8(data[i]);
+          }
+        }
+        store_transposed_4x4(out, stride, words);
+      }
+      if constexpr (!qc4w) {
+        for (auto& value : sum) {
+          value *= zero_point;
+        }
+      }
+      memcpy(sums + j * sizeof(int32_t), sum, sizeof(sum));
+    }
+    uint8_t* scales = sums + nr * sizeof(int32_t);
+    uint8_t* biases = scales + nr * sizeof(float);
+    memcpy(scales, static_cast<const float*>(scale) + base, nr * sizeof(float));
+    if (bias != nullptr) {
+      memcpy(biases, static_cast<const float*>(bias) + base,
+             nr * sizeof(float));
+    } else {
+      memset(biases, 0, nr * sizeof(float));
+    }
+    dst = biases + nr * sizeof(float);
+  }
+  return true;
+}
+
+}  // namespace
+}  // extern "C++"
+#endif  // XNN_ARCH_ARM64
+
 size_t xnn_packed_stride_kai_qs4_weights_and_biases_sme(
     const struct xnn_gemm_config* gemm_config, size_t k, size_t unused_k_stride,
     size_t unused_block_size, size_t extra_bytes) {
@@ -3003,6 +3104,18 @@ void xnn_pack_kai_qs4_weights_and_biases_sme(
   const uint32_t sr = UINT32_C(1) << gemm_config->log2_sr;
   const struct xnn_qs8_qc4w_packing_params* xnn_params =
       reinterpret_cast<const struct xnn_qs8_qc4w_packing_params*>(params);
+
+#if XNN_ARCH_ARM64
+  if (xnn_params->input_zero_point == 1 &&
+      (xnn_params->kernel_zero_point == 0 ||
+       xnn_params->kernel_zero_point == 8) &&
+      try_pack_kai_qc_neon<4>(flags, groups, output_channels, input_channels,
+                              nr, kr, sr, weights, extra_data0, extra_data1,
+                              xnn_params->kernel_zero_point,
+                              packed_weights_ptr)) {
+    return;
+  }
+#endif  // XNN_ARCH_ARM64
 
   struct kai_rhs_pack_nxk_qsi4cxps1s0_qsu4cxs1s0_neon_params kai_params;
   kai_params.lhs_zero_point = xnn_params->input_zero_point;
@@ -3409,6 +3522,16 @@ void xnn_pack_kai_qs8_weights_and_biases(
   const uint32_t sr = UINT32_C(1) << gemm_config->log2_sr;
   const struct xnn_qs8_qc8w_packing_params* xnn_params =
       reinterpret_cast<const struct xnn_qs8_qc8w_packing_params*>(params);
+
+#if XNN_ARCH_ARM64
+  if (xnn_params->scale_multiplier == 1.0f &&
+      try_pack_kai_qc_neon<8>(flags, groups, output_channels, input_channels,
+                              nr, kr, sr, weights, extra_data0, extra_data1,
+                              xnn_params->input_zero_point,
+                              packed_weights_ptr)) {
+    return;
+  }
+#endif  // XNN_ARCH_ARM64
 
   // Repack the packing params.
   struct kai_rhs_pack_qsi8cx_params kai_params;

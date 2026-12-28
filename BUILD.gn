@@ -1705,6 +1705,9 @@ xnnpack_test("xx_pad") {
 xnnpack_test("standalone") {
   # TODO: fix the tests that need ynnpack
   deps = [ ":operators" ]
+  if (xnnpack_enable_arm_kleidiai) {
+    deps += [ "//third_party/kleidiai" ]
+  }
   sources = [
     "test/buffer.cc",
 
