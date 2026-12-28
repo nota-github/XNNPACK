@@ -1662,8 +1662,7 @@ enum xnn_status xnn_subgraph_fusion(xnn_subgraph_t subgraph) {
         return xnn_status_invalid_state;
       }
 
-      // Try to fuse Constant Pad node downstream into [Depthwise] Convolution
-      // 2D Node
+      // Try to fuse a constant pad into a convolution or average pool.
       if (producer->type == xnn_node_type_static_constant_pad) {
         assert(producer->num_inputs == 1);
         assert(producer->num_outputs == 1);
@@ -1684,6 +1683,48 @@ enum xnn_status xnn_subgraph_fusion(xnn_subgraph_t subgraph) {
              padding_value == (uint32_t)subgraph->values[producer->outputs[0]]
                                   .quantization.zero_point);
         switch (consumer->type) {
+          case xnn_node_type_average_pooling_2d: {
+            // A single divisor cannot mix explicit zeros and implicit padding.
+            if (!is_spatial_2d_padding || !is_zero_padding ||
+                producer->params.static_pad.num_padding_dims != 4 ||
+                padding_datatype != xnn_datatype_fp32 ||
+                !xnn_value_is_internal(value) ||
+                (consumer->flags & XNN_FLAG_TENSORFLOW_SAME_PADDING) ||
+                consumer->params.pooling_2d.padding_top != 0 ||
+                consumer->params.pooling_2d.padding_bottom != 0 ||
+                consumer->params.pooling_2d.padding_left != 0 ||
+                consumer->params.pooling_2d.padding_right != 0) {
+              break;
+            }
+            const size_t padding_height =
+                producer->params.static_pad.pre_paddings[1];
+            const size_t padding_width =
+                producer->params.static_pad.pre_paddings[2];
+            if (padding_height !=
+                    producer->params.static_pad.post_paddings[1] ||
+                padding_width != producer->params.static_pad.post_paddings[2] ||
+                padding_height >
+                    consumer->params.pooling_2d.pooling_height / 2 ||
+                padding_width > consumer->params.pooling_2d.pooling_width / 2 ||
+                !can_reorder_use(subgraph, producer->inputs[0], producer_id,
+                                 consumer_id)) {
+              break;
+            }
+            consumer->params.pooling_2d.padding_top = (uint32_t)padding_height;
+            consumer->params.pooling_2d.padding_bottom =
+                (uint32_t)padding_height;
+            consumer->params.pooling_2d.padding_left = (uint32_t)padding_width;
+            consumer->params.pooling_2d.padding_right = (uint32_t)padding_width;
+            consumer->flags |= XNN_FLAG_AVGPOOL_INCLUDE_PADDING;
+            const uint32_t input_id = producer->inputs[0];
+            consumer->inputs[0] = input_id;
+            if (subgraph->values[input_id].first_consumer == producer_id) {
+              subgraph->values[input_id].first_consumer = consumer_id;
+            }
+            xnn_node_clear(producer);
+            xnn_value_clear(value);
+            break;
+          }
           case xnn_node_type_convolution_2d:
             if (is_spatial_2d_padding && is_zero_padding &&
                 !(consumer->flags & XNN_FLAG_TENSORFLOW_SAME_PADDING)) {

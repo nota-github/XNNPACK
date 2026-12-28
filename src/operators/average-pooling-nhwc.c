@@ -205,7 +205,8 @@ XNN_NO_SANITIZE_FUNCTION enum xnn_status xnn_create_average_pooling2d_nhwc_f16(
     xnn_float16_from_float(1.0f / (float) (int64_t) pooling_size), fp16_output_min, fp16_output_max);
   const bool tf_same_padding = (flags & XNN_FLAG_TENSORFLOW_SAME_PADDING) != 0;
   const bool any_padding = (input_padding_left | input_padding_top | input_padding_right | input_padding_bottom) != 0;
-  if (any_padding || tf_same_padding) {
+  if ((any_padding || tf_same_padding) &&
+      !(flags & XNN_FLAG_AVGPOOL_INCLUDE_PADDING)) {
     // pavgpool does not include padding (zero) elements when calculating the average.
     average_pooling_op->ukernel.type = xnn_microkernel_type_pixelwise_average_pooling;
   } else {
@@ -284,7 +285,8 @@ XNN_NO_SANITIZE_FUNCTION enum xnn_status xnn_create_average_pooling2d_nhwc_f32(
     1.0f / (float) (int64_t) pooling_size, output_min, output_max);
   const bool tf_same_padding = (flags & XNN_FLAG_TENSORFLOW_SAME_PADDING) != 0;
   const bool any_padding = (input_padding_left | input_padding_top | input_padding_right | input_padding_bottom);
-  if (any_padding || tf_same_padding) {
+  if ((any_padding || tf_same_padding) &&
+      !(flags & XNN_FLAG_AVGPOOL_INCLUDE_PADDING)) {
     // pavgpool does not include padding (zero) elements when calculating the average.
     average_pooling_op->ukernel.type = xnn_microkernel_type_pixelwise_average_pooling;
   } else {

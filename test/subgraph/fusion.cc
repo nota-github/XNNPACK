@@ -334,6 +334,37 @@ TEST(MAX_POOLING_THEN_CLAMP, fusion) {
   ASSERT_EQ(unoptimized_output, optimized_output);
 }
 
+TEST(CONSTANT_PAD_THEN_AVERAGE_POOLING_2D, counts_explicit_zeros) {
+  RuntimeTester tester(3);
+  const std::vector<size_t> padding = {0, 1, 2, 0};
+  tester.AddInputTensorF32({1, 5, 7, 3}, 0)
+      .AddDynamicTensorF32({1, 7, 11, 3}, 1)
+      .AddOutputTensorF32({1, 3, 4, 3}, 2)
+      .AddConstantPad(padding, padding, 0.0f, 0, 1)
+      .AddAveragePooling2D(0, 0, 0, 0, 3, 5, 2, 2, 1, 2);
+
+  const auto expected = tester.RunWithoutFusion<float>();
+  ASSERT_EQ(tester.NumOperators(), 2);
+  const auto actual = tester.RunWithFusion<float>();
+  ASSERT_EQ(tester.NumOperators(), 1);
+  EXPECT_EQ(actual, expected);
+}
+
+TEST(CONSTANT_PAD_THEN_AVERAGE_POOLING_2D, keeps_implicit_padding_separate) {
+  RuntimeTester tester(3);
+  const std::vector<size_t> padding = {0, 1, 1, 0};
+  tester.AddInputTensorF32({1, 5, 5, 3}, 0)
+      .AddDynamicTensorF32({1, 7, 7, 3}, 1)
+      .AddOutputTensorF32({1, 7, 7, 3}, 2)
+      .AddConstantPad(padding, padding, 0.0f, 0, 1)
+      .AddAveragePooling2D(1, 1, 1, 1, 3, 3, 1, 1, 1, 2);
+
+  const auto expected = tester.RunWithoutFusion<float>();
+  const auto actual = tester.RunWithFusion<float>();
+  ASSERT_EQ(tester.NumOperators(), 2);
+  EXPECT_EQ(actual, expected);
+}
+
 TEST(CONSTANT_PAD_THEN_CONVOLUTION, fusion) {
   RuntimeTester tester(5);
   uint32_t input_id = 0;
