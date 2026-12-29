@@ -28,11 +28,108 @@
 #include "src/xnnpack/pack.h"
 #include "src/xnnpack/params.h"
 
+#if XNN_ARCH_ARM64 && XNN_ENABLE_KLEIDIAI
+#include "kai/ukernels/matmul/pack/kai_rhs_pack_kxn_qsi8cxp_qsi8cx_neon.h"
+#include "kai/ukernels/matmul/pack/kai_rhs_pack_nxk_qsi4cxps1s0_qsu4cxs1s0_neon.h"
+#include "kai/ukernels/matmul/pack/kai_rhs_pack_nxk_qsi8cxp_qsi8cx_neon.h"
+#endif
+
 namespace {
 
 using testing::ElementsAreArray;
 using testing::Matcher;
 using testing::_;
+
+#if XNN_ARCH_ARM64 && XNN_ENABLE_KLEIDIAI
+void check_qp8_packing(bool qc4w, size_t nr, size_t n, size_t k, bool has_bias,
+                       int zero_point, size_t groups = 1, bool transpose = false,
+                       uint8_t log2_kr = 2) {
+  SCOPED_TRACE(testing::Message() << "nr=" << nr << " n=" << n << " k=" << k
+                                 << " zp=" << zero_point << " bias=" << has_bias);
+  xnn_gemm_config config = {};
+  config.nr = nr;
+  config.log2_kr = log2_kr;
+  config.planes = qc4w ? 2 : 1;
+  const size_t kr = size_t{1} << log2_kr;
+  const size_t row_bytes = qc4w ? (k + 1) / 2 : k;
+  std::vector<uint8_t> weights(groups * n * row_bytes);
+  std::vector<float> bias(groups * n), scales(groups * n);
+  for (size_t i = 0; i < weights.size(); ++i) {
+    weights[i] = static_cast<uint8_t>(i * 73 + i / row_bytes * 17);
+  }
+  for (size_t i = 0; i < scales.size(); ++i) {
+    scales[i] = (i + 1) * 0.03125f;
+    bias[i] = 0.5f - i;
+  }
+  const float* b = has_bias ? bias.data() : nullptr;
+  const size_t packed_size =
+      qc4w ? kai_get_rhs_packed_size_rhs_pack_nxk_qsi4cxps1s0_qsu4cxs1s0_neon(
+                 n, k, nr, kr, 1)
+           : kai_get_rhs_packed_size_rhs_pack_nxk_qsi8cxp_qsi8cx_neon(
+                 n, k, nr, kr, 1);
+  std::vector<uint8_t> expected(groups * packed_size, 0xA5);
+  std::vector<uint8_t> actual(groups * packed_size, 0x5A);
+  if (qc4w) {
+    const xnn_qs8_qc4w_packing_params params = {1, static_cast<uint8_t>(zero_point)};
+    const kai_rhs_pack_nxk_qsi4cxps1s0_qsu4cxs1s0_neon_params ref = {
+        1, params.kernel_zero_point};
+    kai_run_rhs_pack_nxk_qsi4cxps1s0_qsu4cxs1s0_neon(
+        1, n, k, nr, kr, 1, weights.data(), b, scales.data(), expected.data(),
+        0, &ref);
+    xnn_pack_kai_qs4_weights_and_biases_sme(
+        0, &config, k, n, 1, 0, k, nullptr, weights.data(), nullptr, b,
+        sizeof(float), nullptr, scales.data(), sizeof(float), actual.data(), &params);
+  } else {
+    const xnn_qs8_qc8w_packing_params params = {static_cast<int8_t>(zero_point), 1.0f};
+    const kai_rhs_pack_qsi8cx_params ref = {zero_point, 1.0f};
+    const auto pack = transpose ? kai_run_rhs_pack_kxn_qsi8cxp_qsi8cx_neon
+                                : kai_run_rhs_pack_nxk_qsi8cxp_qsi8cx_neon;
+    for (size_t g = 0; g < groups; ++g) {
+      pack(1, n, k, nr, kr, 1,
+           reinterpret_cast<const int8_t*>(weights.data() + g * n * k),
+           b ? b + g * n : nullptr, scales.data() + g * n,
+           expected.data() + g * packed_size, 0, &ref);
+    }
+    xnn_pack_kai_qs8_weights_and_biases(
+        transpose ? XNN_FLAG_TRANSPOSE_WEIGHTS : 0, &config, k, n, groups,
+        0, transpose ? n : k, nullptr, weights.data(), nullptr, b, sizeof(float),
+        nullptr, scales.data(), sizeof(float), actual.data(), &params);
+  }
+  EXPECT_EQ(actual, expected);
+}
+
+TEST(PACK_QP8_F32, qc4w) {
+  for (size_t nr : {8, 16, 32, 64}) {
+    for (int zp : {0, 8}) {
+      for (bool bias : {false, true}) {
+        check_qp8_packing(true, nr, nr, 32, bias, zp);
+        check_qp8_packing(true, nr, nr * 3, 96, bias, zp);
+        check_qp8_packing(true, nr, nr + 1, 32, bias, zp);
+        check_qp8_packing(true, nr, nr, 33, bias, zp);
+      }
+    }
+  }
+}
+
+TEST(PACK_QP8_F32, qc8w) {
+  for (size_t nr : {4, 8, 16, 32, 64}) {
+    for (int zp : {-128, -1, 0, 1, 127}) {
+      for (bool bias : {false, true}) {
+        check_qp8_packing(false, nr, nr, 32, bias, zp);
+        check_qp8_packing(false, nr, nr * 3, 96, bias, zp);
+        check_qp8_packing(false, nr, nr - 1, 32, bias, zp);
+        check_qp8_packing(false, nr, nr, 31, bias, zp);
+      }
+    }
+  }
+}
+
+TEST(PACK_QP8_F32, qc8w_other_layouts) {
+  check_qp8_packing(false, 64, 64, 96, true, 1, /*groups=*/2);
+  check_qp8_packing(false, 64, 64, 96, true, 1, 1, /*transpose=*/true);
+  check_qp8_packing(false, 4, 8, 64, false, 1, 1, false, /*log2_kr=*/3);
+}
+#endif  // XNN_ARCH_ARM64 && XNN_ENABLE_KLEIDIAI
 
 // QS8-QC2W GEMM packing tests.
 

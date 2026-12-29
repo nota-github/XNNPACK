@@ -485,6 +485,7 @@ ENDIF()
 
 # Special-case
 IF(XNNPACK_ENABLE_KLEIDIAI)
+  TARGET_LINK_LIBRARIES(packing-test PRIVATE kleidiai)
   TARGET_LINK_LIBRARIES(x8-packq-test PRIVATE kleidiai)
 ENDIF()
 

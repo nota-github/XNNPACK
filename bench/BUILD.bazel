@@ -525,6 +525,7 @@ xnnpack_benchmark(
     deps = MICROKERNEL_BENCHMARK_DEPS + [
         ":bgemm",
         ":packw_benchmark",
+        "//src/configs:config_types",
     ],
 )
 

@@ -2807,6 +2807,18 @@ TEST(FULLY_CONNECTED_NC_QP8_F32_QC2W,
   EXPECT_EQ(nullptr, fully_connected_op);
 }
 
+TEST(FULLY_CONNECTED_NC_QP8_F32_QC4W, full_tiles) {
+  for (bool bias : {false, true}) {
+    FullyConnectedOperatorTester()
+        .batch_size(3)
+        .input_channels(96)
+        .output_channels(128)
+        .kernel_zero_point(8)
+        .has_bias(bias)
+        .TestQP8F32QC4W();
+  }
+}
+
 TEST(FULLY_CONNECTED_NC_QP8_F32_QC4W, unit_batch) {
   FullyConnectedOperatorTester()
       .batch_size(1)
@@ -3431,6 +3443,18 @@ TEST(FULLY_CONNECTED_NC_QP8_F32_QB4W, small_batch_with_output_stride) {
       .kernel_zero_point(8)
       .output_stride(29)
       .TestQP8F32QB4W();
+}
+
+TEST(FULLY_CONNECTED_NC_QP8_F32_QC8W, full_tiles) {
+  for (bool bias : {false, true}) {
+    FullyConnectedOperatorTester()
+        .batch_size(3)
+        .input_channels(96)
+        .output_channels(128)
+        .kernel_zero_point(8)
+        .has_bias(bias)
+        .TestQP8F32QC8W();
+  }
 }
 
 TEST(FULLY_CONNECTED_NC_QP8_F32_QC8W, unit_batch) {
