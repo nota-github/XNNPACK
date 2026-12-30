@@ -2632,15 +2632,17 @@ void xnn_pack_qb4_weights_and_biases__neon_x16c8(
     size_t extra_data1_element_size, void* packed_weights_ptr,
     const void* params) {
   constexpr size_t nr = 16;
-  constexpr size_t block_bytes = 16 + sizeof(uint16_t);
+  const size_t weight_bytes = block_size / 2;
+  const size_t block_bytes = weight_bytes + sizeof(uint16_t);
   assert(gemm_config->nr == nr && gemm_config->log2_kr == 3 &&
          gemm_config->log2_sr == 0 && gemm_config->planes == 2);
   const auto* pp = static_cast<const xnn_qs8_qc4w_packing_params*>(params);
   if (!(flags & XNN_FLAG_TRANSPOSE_WEIGHTS) && groups == 1 &&
-      block_size == 32 && input_channels % 32 == 0 && output_channels >= nr &&
+      block_size >= 32 && block_size % 32 == 0 &&
+      input_channels % block_size == 0 && output_channels >= nr &&
       pp->input_zero_point == 1 &&
       (pp->kernel_zero_point == 0 || pp->kernel_zero_point == 8)) {
-    const size_t blocks = input_channels / 32;
+    const size_t blocks = input_channels / block_size;
     const size_t stride = blocks * block_bytes + 2 * sizeof(float);
     const uint8x16_t sign = vdupq_n_u8(pp->kernel_zero_point == 8 ? 0x88 : 0);
     auto* dst = static_cast<uint8_t*>(packed_weights_ptr);
@@ -2652,28 +2654,36 @@ void xnn_pack_qb4_weights_and_biases__neon_x16c8(
         float32x4_t sum_lo = vdupq_n_f32(0.0f);
         float32x4_t sum_hi = vdupq_n_f32(0.0f);
         for (size_t block = 0; block < blocks; ++block) {
-          uint8x16_t w[8];
           uint16_t bits[8];
           for (size_t i = 0; i < 8; ++i) {
-            const size_t index = (col + i) * blocks + block;
-            w[i] = veorq_u8(vld1q_u8(src + index * 16), sign);
-            bits[i] = unaligned_indexed_load_u16(scales, index);
+            bits[i] =
+                unaligned_indexed_load_u16(scales, (col + i) * blocks + block);
           }
+          const uint16x8_t scale = vld1q_u16(bits);
           uint8_t* packed_block =
               dst + nr * (sizeof(float) + block * block_bytes);
-          store_qb4_x16c8(packed_block + col * 8, w);
-          const uint16x8_t scale = vld1q_u16(bits);
-          const int8x16_t sums = qb4_half_block_sums(w);
-          const int16x8_t first =
-              vmovl_s8(vuzp1_s8(vget_low_s8(sums), vget_high_s8(sums)));
-          const int16x8_t second =
-              vmovl_s8(vuzp2_s8(vget_low_s8(sums), vget_high_s8(sums)));
-          sum_lo = subtract_qb4_sums(sum_lo, vget_low_u16(scale),
-                                     vget_low_s16(first), vget_low_s16(second));
-          sum_hi =
-              subtract_qb4_sums(sum_hi, vget_high_u16(scale),
-                                vget_high_s16(first), vget_high_s16(second));
-          vst1q_u8(packed_block + nr * 16 + col * sizeof(uint16_t),
+          // Keep the reference's two ordered corrections per 32 weights.
+          for (size_t offset = 0; offset < weight_bytes; offset += 16) {
+            uint8x16_t w[8];
+            for (size_t i = 0; i < 8; ++i) {
+              const size_t index = (col + i) * blocks + block;
+              w[i] =
+                  veorq_u8(vld1q_u8(src + index * weight_bytes + offset), sign);
+            }
+            store_qb4_x16c8(packed_block + nr * offset + col * 8, w);
+            const int8x16_t sums = qb4_half_block_sums(w);
+            const int16x8_t first =
+                vmovl_s8(vuzp1_s8(vget_low_s8(sums), vget_high_s8(sums)));
+            const int16x8_t second =
+                vmovl_s8(vuzp2_s8(vget_low_s8(sums), vget_high_s8(sums)));
+            sum_lo =
+                subtract_qb4_sums(sum_lo, vget_low_u16(scale),
+                                  vget_low_s16(first), vget_low_s16(second));
+            sum_hi =
+                subtract_qb4_sums(sum_hi, vget_high_u16(scale),
+                                  vget_high_s16(first), vget_high_s16(second));
+          }
+          vst1q_u8(packed_block + nr * weight_bytes + col * sizeof(uint16_t),
                    vreinterpretq_u8_u16(scale_qb4_x16c8(scale)));
         }
         vst1q_u8(dst + col * sizeof(float), vreinterpretq_u8_f32(sum_lo));
