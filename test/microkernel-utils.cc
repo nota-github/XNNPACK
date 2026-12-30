@@ -112,3 +112,33 @@ TEST(GEMM_BEST_TILE_SIZE, cache_overflow_clamps_to_nr) {
       /*num_threads=*/1);
   EXPECT_EQ(nc_gemv, n);
 }
+
+#if XNN_ARCH_ARM64
+TEST(PF32_GEMM_TILE_SIZE, keeps_sme2_panel_pairs_together_for_short_rows) {
+  xnn_gemm_config config{};
+  config.arch = xnn_arch_arm_sme2;
+  for (size_t nr : {16, 32, 64}) {
+    config.nr = nr;
+    const size_t mr = nr;
+    const auto tile = [&](size_t m, size_t n, size_t nc) {
+      return xnn_pf32_gemm_tile_size(&config, m, n, mr, nc);
+    };
+    EXPECT_EQ(tile(5, 3 * nr, nr), 2 * nr);
+    EXPECT_EQ(tile(mr + 1, 5 * nr, 3 * nr), 4 * nr);
+    EXPECT_EQ(tile(mr / 2, 2 * nr - 1, nr), 2 * nr - 1);
+    EXPECT_EQ(tile(mr / 2, nr + nr / 2, nr), nr);
+    EXPECT_EQ(tile(mr / 2, nr + nr / 2 + 1, nr), nr + nr / 2 + 1);
+    EXPECT_EQ(tile(mr / 2, 5 * nr, 2 * nr), 2 * nr);
+    EXPECT_EQ(tile(mr / 2 + 1, 3 * nr, nr), nr);
+    EXPECT_EQ(tile(mr, 3 * nr, nr), nr);
+    EXPECT_EQ(tile(5, 3 * nr, 3 * nr), 3 * nr);
+    EXPECT_EQ(xnn_pf32_gemm_tile_size(&config, 1, 3 * nr, 1, nr), nr);
+  }
+}
+#endif
+
+TEST(PF32_GEMM_TILE_SIZE, leaves_other_kernels_unchanged) {
+  xnn_gemm_config config{};
+  config.nr = 32;
+  EXPECT_EQ(xnn_pf32_gemm_tile_size(&config, 5, 96, 32, 32), 32);
+}

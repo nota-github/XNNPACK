@@ -147,6 +147,21 @@ size_t xnn_gemm_best_tile_size(size_t num_groups, size_t m, size_t n,
   return nc;
 }
 
+size_t xnn_pf32_gemm_tile_size(const struct xnn_gemm_config* config, size_t m,
+                               size_t n, size_t mr, size_t nc) {
+#if XNN_ARCH_ARM64
+  // KleidiAI SME2 changes the accumulation order for short row tails
+  // when workers split a pair of NR panels. The paired kernel runs only
+  // if the last panel is more than half full.
+  const size_t nr = config->nr;
+  if (config->arch == xnn_arch_arm_sme2 && mr > 1 && m % mr != 0 &&
+      m % mr <= mr / 2 && nc < n && n > nr + nr / 2) {
+    return min(n, round_up(nc, 2 * nr));
+  }
+#endif
+  return nc;
+}
+
 // Checks whether to use the `nr2` config or not.
 bool xnn_use_nr2(size_t nr, size_t nr2, size_t output_channels) {
   size_t nr_overcompute = (nr - output_channels % nr) % nr;

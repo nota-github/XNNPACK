@@ -1477,7 +1477,13 @@ reshape_batch_matrix_multiply_nc(
     gemm_compute->range[0] = batch_size_c;
     gemm_compute->range[1] = n;
     gemm_compute->range[2] = m;
-    gemm_compute->tile[0] = nc;
+    if (batch_matrix_multiply_op->type ==
+        xnn_operator_type_batch_matrix_multiply_nc_pf32) {
+      gemm_compute->tile[0] = xnn_pf32_gemm_tile_size(
+          batch_matrix_multiply_op->gemm_config, m, n, mr, nc);
+    } else {
+      gemm_compute->tile[0] = nc;
+    }
     gemm_compute->tile[1] = mr;
   }
 
