@@ -371,6 +371,93 @@ void xnnpack_dynamic_fully_connected_f32(benchmark::State& state,
                          benchmark::Counter::kIsRate);
 }
 
+#ifndef XNNPACK_USE_YNNPACK
+static void qd8_qc8w_output(benchmark::State& state, bool bf16) {
+  const size_t m = state.range(0);
+  const size_t k = state.range(1);
+  const size_t n = state.range(2);
+  xnnpack::Buffer<int8_t> input(m * k, xnnpack::XnnExtraBytes);
+  xnnpack::Buffer<int8_t> weights(k * n);
+  xnnpack::Buffer<float> scales(n);
+  xnnpack::Buffer<xnn_quantization_params> params(
+      m + XNN_EXTRA_QUANTIZATION_PARAMS);
+  xnnpack::Buffer<float> fp32(m * n, xnnpack::XnnExtraBytes);
+  xnnpack::Buffer<uint16_t> output(m * n);
+  xnnpack::ReplicableRandomDevice rng;
+  std::uniform_int_distribution<int> dist(-127, 127);
+  std::generate(input.begin(), input.end(), [&]() { return dist(rng); });
+  std::generate(weights.begin(), weights.end(), [&]() { return dist(rng); });
+  std::fill(scales.begin(), scales.end(), 0.03125f);
+  std::fill(params.begin(), params.end(), xnn_quantization_params{1, 0.125f});
+
+  const auto create = bf16 ? xnn_create_fully_connected_nc_qd8_bf16_qc8w
+                           : xnn_create_fully_connected_nc_qd8_f32_qc8w;
+  const auto reshape = bf16 ? xnn_reshape_fully_connected_nc_qd8_bf16_qc8w
+                            : xnn_reshape_fully_connected_nc_qd8_f32_qc8w;
+  const float inf = std::numeric_limits<float>::infinity();
+  xnn_operator_t fc = nullptr;
+  if (xnn_initialize(nullptr) != xnn_status_success ||
+      create(k, n, k, n, scales.data(), weights.data(), nullptr, -inf, inf, 0,
+             nullptr, &fc) != xnn_status_success) {
+    state.SkipWithError("failed to create fully connected operator");
+    return;
+  }
+  std::unique_ptr<xnn_operator, decltype(&xnn_delete_operator)> fc_guard(
+      fc, xnn_delete_operator);
+  size_t workspace_size = 0;
+  if (reshape(fc, m, &workspace_size, nullptr) != xnn_status_success ||
+      workspace_size != 0) {
+    state.SkipWithError("failed to reshape fully connected operator");
+    return;
+  }
+  const auto status =
+      bf16 ? xnn_setup_fully_connected_nc_qd8_bf16_qc8w(
+                 fc, input.data(), output.data(), nullptr, params.data())
+           : xnn_setup_fully_connected_nc_qd8_f32_qc8w(
+                 fc, input.data(), fp32.data(), nullptr, params.data());
+  if (status != xnn_status_success) {
+    state.SkipWithError("failed to set up fully connected operator");
+    return;
+  }
+  std::unique_ptr<xnn_operator, decltype(&xnn_delete_operator)> convert(
+      nullptr, xnn_delete_operator);
+  if (!bf16) {
+    xnn_operator_t op = nullptr;
+    if (xnn_create_unary_elementwise_nc(
+            xnn_unary_convert, xnn_datatype_fp32, xnn_datatype_bf16, nullptr,
+            nullptr, nullptr, nullptr, 0, &op) != xnn_status_success) {
+      state.SkipWithError("FP32 to BF16 conversion unavailable");
+      return;
+    }
+    convert.reset(op);
+    if (xnn_reshape_unary_elementwise_nc(op, m, n, n, n, nullptr) !=
+            xnn_status_success ||
+        xnn_setup_unary_elementwise_nc(op, fp32.data(), output.data()) !=
+            xnn_status_success) {
+      state.SkipWithError("failed to set up BF16 conversion");
+      return;
+    }
+  }
+  for (auto _ : state) {
+    if (xnn_run_operator(fc, nullptr) != xnn_status_success ||
+        (convert &&
+         xnn_run_operator(convert.get(), nullptr) != xnn_status_success)) {
+      state.SkipWithError("fully connected inference failed");
+      return;
+    }
+  }
+}
+
+BENCHMARK_CAPTURE(qd8_qc8w_output, fp32_then_bf16, false)
+    ->Args({1, 1024, 3072})
+    ->Args({8, 1024, 3072})
+    ->Args({128, 1024, 3072});
+BENCHMARK_CAPTURE(qd8_qc8w_output, bf16, true)
+    ->Args({1, 1024, 3072})
+    ->Args({8, 1024, 3072})
+    ->Args({128, 1024, 3072});
+#endif  // XNNPACK_USE_YNNPACK
+
 #ifndef XNNPACK_BENCHMARK_NO_MAIN
 XNN_BENCHMARK_MAIN();
 #endif

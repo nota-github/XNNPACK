@@ -76,6 +76,7 @@ static enum xnn_operator_type get_operator_type(
     XNNPACK_FINGERPRINT_TO_OP_TYPE(qp8, f32, qb4w);
     XNNPACK_FINGERPRINT_TO_OP_TYPE(qd8, f32, qb4w);
     XNNPACK_FINGERPRINT_TO_OP_TYPE(qdu8, f32, qb4w);
+    XNNPACK_FINGERPRINT_TO_OP_TYPE(qd8, bf16, qc8w);
     XNNPACK_FINGERPRINT_TO_OP_TYPE(qd8, f32, qc8w);
     XNNPACK_FINGERPRINT_TO_OP_TYPE(qdu8, f32, qc8w);
     XNNPACK_FINGERPRINT_TO_OP_TYPE(qd8, f16, qc8w);
@@ -1683,6 +1684,12 @@ static enum xnn_status setup_variant_and_gemm_config(
       context->fingerprint_id =
           xnn_fingerprint_id_fully_connected_nc_qdu8_f32_qb4w;
       break;
+    case xnn_operator_type_fully_connected_nc_qd8_bf16_qc8w:
+      *variant = &qdx8_f32_qc8w_variant;
+      context->gemm_config = xnn_init_qd8_bf16_qc8w_gemm_config();
+      context->fingerprint_id =
+          xnn_fingerprint_id_fully_connected_nc_qd8_bf16_qc8w;
+      break;
     case xnn_operator_type_fully_connected_nc_qd8_f32_qc8w:
       *variant = &qdx8_f32_qc8w_variant;
       context->gemm_config = xnn_init_qd8_f32_qc8w_gemm_config();
@@ -2709,6 +2716,30 @@ enum xnn_status xnn_create_fully_connected_nc_qdu8_f32_qb4w_f16_scales(
   return status;
 }
 
+enum xnn_status xnn_create_fully_connected_nc_qd8_bf16_qc8w(
+    size_t input_channels, size_t output_channels, size_t input_stride,
+    size_t output_stride, const float* kernel_scale, const int8_t* kernel,
+    const float* bias, float output_min, float output_max, uint32_t flags,
+    xnn_weights_cache_t weights_cache, xnn_operator_t* fully_connected_op_out) {
+  struct fc_context context = {
+      .input_channels = input_channels,
+      .output_channels = output_channels,
+      .input_stride = input_stride,
+      .output_stride = output_stride,
+      .kernel_scale.f32 = kernel_scale,
+      .kernel = kernel,
+      .bias = bias,
+      .output_min = output_min,
+      .output_max = output_max,
+      .flags = flags,
+      .weights_cache = weights_cache,
+      .operator_type = xnn_operator_type_fully_connected_nc_qd8_bf16_qc8w,
+      .fully_connected_op_out = fully_connected_op_out,
+      .should_fingerprint = true,
+  };
+  return create_fully_connected_nc_helper(&context);
+}
+
 enum xnn_status xnn_create_fully_connected_nc_qd8_f32_qc8w(
     size_t input_channels, size_t output_channels, size_t input_stride,
     size_t output_stride, const float* kernel_scale, const int8_t* kernel,
@@ -3410,6 +3441,7 @@ reshape_fully_connected_nc_with_pack_lh_config(
         packed_lh_config = xnn_init_f32_qdint8_pack_lh_config();
       }
       break;
+    case xnn_operator_type_fully_connected_nc_qd8_bf16_qc8w:
     case xnn_operator_type_fully_connected_nc_qd8_bf16_qb4w:
       if (inline_lhs_packing) {
         packed_lh_config = xnn_init_bf16_qdint8_pack_lh_config();
@@ -4053,6 +4085,19 @@ enum xnn_status xnn_reshape_fully_connected_nc_qdu8_f16_qc8w(
       threadpool);
 }
 
+enum xnn_status xnn_reshape_fully_connected_nc_qd8_bf16_qc8w(
+    xnn_operator_t fully_connected_op, size_t batch_size,
+    size_t* workspace_size, pthreadpool_t threadpool) {
+  return reshape_fully_connected_nc(
+      fully_connected_op, xnn_operator_type_fully_connected_nc_qd8_bf16_qc8w,
+      batch_size,
+      /*dynamic_quantization=*/true,
+      /*log2_output_element_size=*/XNN_LOG2_SIZEOF_BFLOAT16,
+      &fully_connected_op->params.f32_minmax,
+      sizeof(fully_connected_op->params.f32_minmax), workspace_size,
+      threadpool);
+}
+
 enum xnn_status xnn_reshape_fully_connected_nc_qd8_f32_qc8w(
     xnn_operator_t fully_connected_op, size_t batch_size,
     size_t* workspace_size, pthreadpool_t threadpool) {
@@ -4525,6 +4570,15 @@ enum xnn_status xnn_setup_fully_connected_nc_qp8_f32_qb4w(
   return setup_fully_connected_nc(
       fully_connected_op, xnn_operator_type_fully_connected_nc_qp8_f32_qb4w,
       input, output, workspace, /*row_sum=*/NULL, /*quantization_params=*/NULL);
+}
+
+enum xnn_status xnn_setup_fully_connected_nc_qd8_bf16_qc8w(
+    xnn_operator_t fully_connected_op, const int8_t* input, void* output,
+    void* workspace,
+    const struct xnn_quantization_params* quantization_params) {
+  return setup_fully_connected_nc(
+      fully_connected_op, xnn_operator_type_fully_connected_nc_qd8_bf16_qc8w,
+      input, output, workspace, /*row_sum=*/NULL, quantization_params);
 }
 
 enum xnn_status xnn_setup_fully_connected_nc_qd8_f32_qc8w(

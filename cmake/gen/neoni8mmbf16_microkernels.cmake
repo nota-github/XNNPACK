@@ -11,7 +11,9 @@
 
 SET(PROD_NEONI8MMBF16_MICROKERNEL_SRCS
   src/qd8-bf16-qb4w-gemm/gen/qd8-bf16-qb4w-gemm-1x16c8-minmax-neoni8mmbf16.c
-  src/qd8-bf16-qb4w-gemm/gen/qd8-bf16-qb4w-gemm-4x16c8-minmax-neoni8mmbf16.c)
+  src/qd8-bf16-qb4w-gemm/gen/qd8-bf16-qb4w-gemm-4x16c8-minmax-neoni8mmbf16.c
+  src/qd8-bf16-qc8w-gemm/gen/qd8-bf16-qc8w-gemm-1x16c8-minmax-neoni8mmbf16.c
+  src/qd8-bf16-qc8w-gemm/gen/qd8-bf16-qc8w-gemm-4x16c8-minmax-neoni8mmbf16.c)
 
 SET(NON_PROD_NEONI8MMBF16_MICROKERNEL_SRCS
   src/qd8-bf16-qb4w-gemm/gen/qd8-bf16-qb4w-gemm-1x8c8-minmax-neoni8mmbf16.c

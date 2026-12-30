@@ -1493,6 +1493,79 @@ TEST(FULLY_CONNECTED_NC_F16, weights_cache_unit_batch_transpose_weights) {
       .TestF16();
 }
 
+#ifndef XNNPACK_USE_YNNPACK
+TEST(FULLY_CONNECTED_NC_QD8_BF16_QC8W, clamp_before_rounding) {
+  ASSERT_EQ(xnn_initialize(nullptr), xnn_status_success);
+  constexpr size_t k = 23;
+  constexpr size_t n = 31;
+  constexpr size_t input_stride = k + 2;
+  constexpr size_t output_stride = n + 3;
+  constexpr float limit = 131072.0f;
+  std::array<int8_t, k * n> weights;
+  std::array<float, n> scales, bias;
+  for (size_t j = 0; j < n; ++j) {
+    scales[j] = (j + 1) * 0.125f;
+    bias[j] = j == 0 ? 98304.0f : 0.5f;
+    for (size_t c = 0; c < k; ++c) {
+      weights[j * k + c] = static_cast<int>((j * k + c) % 255) - 127;
+    }
+  }
+  for (bool has_bias : {false, true}) {
+    xnn_operator_t op = nullptr;
+    ASSERT_EQ(
+        xnn_create_fully_connected_nc_qd8_bf16_qc8w(
+            k, n, input_stride, output_stride, scales.data(), weights.data(),
+            has_bias ? bias.data() : nullptr, -limit, limit, 0, nullptr, &op),
+        xnn_status_success);
+    std::unique_ptr<xnn_operator, decltype(&xnn_delete_operator)> guard(
+        op, xnn_delete_operator);
+    for (size_t rows : {1, 2, 3, 4, 5, 8}) {
+      std::vector<int8_t> input(rows * input_stride + XNN_EXTRA_BYTES);
+      std::vector<xnn_bfloat16> output(rows * output_stride,
+                                       xnn_bfloat16_from_float(42.0f));
+      std::vector<xnn_quantization_params> params(
+          rows + XNN_EXTRA_QUANTIZATION_PARAMS);
+      for (size_t i = 0; i < rows; ++i) {
+        params[i] = {static_cast<int32_t>(i) * 24 - 90, (i + 1) * 0.125f};
+        for (size_t c = 0; c < k; ++c) {
+          input[i * input_stride + c] =
+              static_cast<int>((i * 13 + c * 7) % 256) - 128;
+        }
+      }
+      std::fill(params.begin() + rows, params.end(), params[rows - 1]);
+      size_t workspace_size = 0;
+      ASSERT_EQ(xnn_reshape_fully_connected_nc_qd8_bf16_qc8w(
+                    op, rows, &workspace_size, nullptr),
+                xnn_status_success);
+      ASSERT_EQ(workspace_size, 0);
+      ASSERT_EQ(xnn_setup_fully_connected_nc_qd8_bf16_qc8w(
+                    op, input.data(), output.data(), nullptr, params.data()),
+                xnn_status_success);
+      ASSERT_EQ(xnn_run_operator(op, nullptr), xnn_status_success);
+      for (size_t i = 0; i < rows; ++i) {
+        for (size_t j = 0; j < n; ++j) {
+          int32_t sum = 0;
+          for (size_t c = 0; c < k; ++c) {
+            sum += (input[i * input_stride + c] - params[i].zero_point) *
+                   weights[j * k + c];
+          }
+          const float expected =
+              sum * params[i].scale * scales[j] + (has_bias ? bias[j] : 0.0f);
+          EXPECT_EQ(xnn_bfloat16_to_bits(output[i * output_stride + j]),
+                    xnn_bfloat16_to_bits(xnn_bfloat16_from_float(
+                        std::max(-limit, std::min(limit, expected)))))
+              << "row=" << i << ", channel=" << j << ", rows=" << rows;
+        }
+        for (size_t j = n; j < output_stride; ++j) {
+          EXPECT_EQ(xnn_bfloat16_to_float(output[i * output_stride + j]),
+                    42.0f);
+        }
+      }
+    }
+  }
+}
+#endif  // XNNPACK_USE_YNNPACK
+
 TEST(FULLY_CONNECTED_NC_QD8_F32_QC2W, unit_batch) {
   FullyConnectedOperatorTester()
       .batch_size(1)

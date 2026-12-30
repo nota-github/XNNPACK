@@ -147,6 +147,8 @@ PROD_SCALAR_MICROKERNEL_SRCS = [
     "src/f32-vunary/gen/f32-vsqr-scalar.c",
     "src/qd8-bf16-qb4w-gemm/gen/qd8-bf16-qb4w-gemm-1x4-minmax-scalar.c",
     "src/qd8-bf16-qb4w-gemm/gen/qd8-bf16-qb4w-gemm-4x4-minmax-scalar.c",
+    "src/qd8-bf16-qc8w-gemm/gen/qd8-bf16-qc8w-gemm-1x4-minmax-scalar.c",
+    "src/qd8-bf16-qc8w-gemm/gen/qd8-bf16-qc8w-gemm-4x4-minmax-scalar.c",
     "src/qd8-f16-qc2w-gemm/gen/qd8-f16-qc2w-gemm-1x2-minmax-scalar.c",
     "src/qd8-f32-qb4w-gemm/gen/qd8-f32-qb4w-gemm-1x4-minmax-scalar.c",
     "src/qd8-f32-qb4w-gemm/gen/qd8-f32-qb4w-gemm-4x4-minmax-scalar.c",

@@ -2553,6 +2553,10 @@ static bool can_convert_value_to_qduint8(
     }
     const enum xnn_datatype consumer_weights_type =
         subgraph->values[consumer->inputs[1]].datatype;
+    if (consumer_weights_type == xnn_datatype_qcint8 &&
+        subgraph->values[consumer->outputs[0]].datatype == xnn_datatype_bf16) {
+      return false;
+    }
     if (!convert_gemm_to_qduint8(input_datatype, consumer->type,
                                 consumer_weights_type)) {
       return false;
@@ -4336,7 +4340,11 @@ enum xnn_status xnn_subgraph_optimize_packed_lhs(xnn_subgraph_t subgraph,
               }
             }
             // QD8 and QP8 packers infer the source type from the output.
-            if (is_mixed_fp16_fp32(source_datatype, output_datatype)) {
+            if (is_mixed_fp16_fp32(source_datatype, output_datatype) ||
+                (kernel_datatype == xnn_datatype_qcint8 &&
+                 output_datatype == xnn_datatype_bf16 &&
+                 source_datatype != xnn_datatype_bf16 &&
+                 source_datatype != xnn_datatype_invalid)) {
               continue;
             }
             assumed_datatype = xnn_datatype_qdint8;

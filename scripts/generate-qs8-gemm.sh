@@ -2549,4 +2549,11 @@ tools/xngen src/qs8-gemm/c4-hvx.c.in -D MR=4  -D NR=128 -D DATATYPE=QC2_F16 -D P
 tools/xngen src/qs8-gemm/c4-ace.c.in -D MR=1  -D NR=32 -D DATATYPE=QD8_F32 -D PREFETCH=0 -D REQUANTIZATION= -o src/qd8-f32-qc8w-gemm/gen/qd8-f32-qc8w-gemm-1x32c4-minmax-ace.c &
 tools/xngen src/qs8-gemm/c4-ace.c.in -D MR=16 -D NR=32 -D DATATYPE=QD8_F32 -D PREFETCH=0 -D REQUANTIZATION= -o src/qd8-f32-qc8w-gemm/gen/qd8-f32-qc8w-gemm-16x32c4-minmax-ace.c &
 
+# QD8 BF16 QC8W
+mkdir -p src/qd8-bf16-qc8w-gemm/gen
+tools/xngen src/qs8-gemm/scalar.c.in -D MR=1 -D NR=4 -D REQUANTIZATION= -D VARIANT= -D DATATYPE=QD8_BF16 -D WASM=0 -o src/qd8-bf16-qc8w-gemm/gen/qd8-bf16-qc8w-gemm-1x4-minmax-scalar.c &
+tools/xngen src/qs8-gemm/scalar.c.in -D MR=4 -D NR=4 -D REQUANTIZATION= -D VARIANT= -D DATATYPE=QD8_BF16 -D WASM=0 -o src/qd8-bf16-qc8w-gemm/gen/qd8-bf16-qc8w-gemm-4x4-minmax-scalar.c &
+tools/xngen src/qs8-gemm/c8-neoni8mm.c.in -D MR=1 -D NR=16 -D REQUANTIZATION= -D DATATYPE=QD8_BF16 -o src/qd8-bf16-qc8w-gemm/gen/qd8-bf16-qc8w-gemm-1x16c8-minmax-neoni8mmbf16.c &
+tools/xngen src/qs8-gemm/c8-neoni8mm.c.in -D MR=4 -D NR=16 -D REQUANTIZATION= -D DATATYPE=QD8_BF16 -o src/qd8-bf16-qc8w-gemm/gen/qd8-bf16-qc8w-gemm-4x16c8-minmax-neoni8mmbf16.c &
+
 wait

@@ -48,6 +48,7 @@ enum fully_connected_op_type {
   fc_type_qd8_f32_qc4w,
   fc_type_qp8_f32_qc4w,
   fc_type_f32_f32_qc8w,
+  fc_type_qd8_bf16_qc8w,
   fc_type_qd8_f32_qc8w,
   fc_type_qs8_qs8_qc8w,
   fc_type_qs8_qs8_qs8,
@@ -156,6 +157,9 @@ enum fully_connected_op_type get_fully_connected_op_type(
       break;
     case xnn_datatype_bf16:
       switch (filter_datatype) {
+        case xnn_datatype_qcint8:
+          assert(input_datatype == xnn_datatype_qdint8);
+          return fc_type_qd8_bf16_qc8w;
         case xnn_datatype_qbint4:
           switch (input_datatype) {
             case xnn_datatype_qdint8:
@@ -810,6 +814,15 @@ static enum xnn_status create_fully_connected_operator(
           node->activation.output_min, node->activation.output_max,
           /*flags=*/node->flags, weights_cache, fully_connected_op_ptr);
       break;
+    case fc_type_qd8_bf16_qc8w:
+      status = xnn_create_fully_connected_nc_qd8_bf16_qc8w(
+          input_channels, output_channels,
+          /*input_stride=*/input_channels,
+          /*output_stride=*/output_channels,
+          filter_value->quantization.channelwise_scale, kernel_data, bias_data,
+          node->activation.output_min, node->activation.output_max, node->flags,
+          weights_cache, fully_connected_op_ptr);
+      break;
     case fc_type_qd8_f32_qc8w:
       status = xnn_create_fully_connected_nc_qd8_f32_qc8w(
           input_channels, output_channels,
@@ -1221,6 +1234,10 @@ static enum xnn_status reshape_fully_connected_operator(
       status = xnn_reshape_fully_connected_nc_qdu8_f16_qc8w(
           fully_connected_op, batch_size, &opdata->workspace_size, threadpool);
       break;
+    case xnn_operator_type_fully_connected_nc_qd8_bf16_qc8w:
+      status = xnn_reshape_fully_connected_nc_qd8_bf16_qc8w(
+          fully_connected_op, batch_size, &opdata->workspace_size, threadpool);
+      break;
     case xnn_operator_type_fully_connected_nc_qd8_f32_qc8w:
       status = xnn_reshape_fully_connected_nc_qd8_f32_qc8w(
           fully_connected_op, batch_size, &opdata->workspace_size, threadpool);
@@ -1564,6 +1581,17 @@ static enum xnn_status setup_fully_connected_operator(
           fully_connected_op, input_data, output_data, workspace,
           quantization_params);
     }
+    case xnn_operator_type_fully_connected_nc_qd8_bf16_qc8w: {
+      const void* quantization_params =
+          input_value->quantization.dynamic_params;
+      void* workspace = opdata->workspace;
+      assert(kernel_data == NULL);
+      assert(bias_data == NULL);
+      assert(quantization_params != NULL || workspace != NULL);
+      return xnn_setup_fully_connected_nc_qd8_bf16_qc8w(
+          fully_connected_op, input_data, output_data, workspace,
+          quantization_params);
+    }
     case xnn_operator_type_fully_connected_nc_qd8_f32_qc8w: {
       const void* quantization_params =
           input_value->quantization.dynamic_params;
@@ -1778,7 +1806,8 @@ static inline bool validate_datatypes_with_bias(
         return true;
       } else if (input_datatype == xnn_datatype_qdint8 &&
                  bias_datatype == xnn_datatype_fp32 &&
-                 output_datatype == xnn_datatype_fp16) {
+                 (output_datatype == xnn_datatype_fp16 ||
+                  output_datatype == xnn_datatype_bf16)) {
         return true;
       } else if (input_datatype == xnn_datatype_qint8 &&
                  (bias_datatype == xnn_datatype_qcint32 ||
@@ -1896,7 +1925,8 @@ static inline bool validate_datatypes_without_bias(
                  output_datatype == xnn_datatype_fp32) {
         return true;
       } else if (input_datatype == xnn_datatype_qdint8 &&
-                 output_datatype == xnn_datatype_fp16) {
+                 (output_datatype == xnn_datatype_fp16 ||
+                  output_datatype == xnn_datatype_bf16)) {
         return true;
       } else if (input_datatype == xnn_datatype_qint8 &&
                  output_datatype == xnn_datatype_qint8) {
