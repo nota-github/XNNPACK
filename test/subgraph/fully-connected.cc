@@ -1183,6 +1183,22 @@ TEST(FullyConnectedQD8F16QC8W, static_b) {
 }
 
 #ifndef XNNPACK_USE_YNNPACK
+TEST(FullyConnectedQD8BF16QC8W, static_b) {
+  TestStaticB<xnn_bfloat16, qcint8, float>(/*convert_to=*/xnn_datatype_qdint8);
+}
+
+TEST(FullyConnectedQD8BF16QC8W, inline_bf16_input) {
+  TestStaticB<xnn_bfloat16, qcint8, float>(
+      xnn_datatype_qdint8, no_blockwise,
+      StaticBTestConfig::kForceInlineLhsPacking);
+}
+
+TEST(FullyConnectedQD8BF16QC8W, fp32_input) {
+  TestStaticB<float, qcint8, float, xnn_bfloat16>(
+      xnn_datatype_qdint8, no_blockwise,
+      StaticBTestConfig::kForceInlineLhsPacking);
+}
+
 TEST(FullyConnectedQD8F16QC8W, fp32_input) {
   TestStaticB<float, qcint8, float, xnn_float16>(
       xnn_datatype_qdint8, no_blockwise,

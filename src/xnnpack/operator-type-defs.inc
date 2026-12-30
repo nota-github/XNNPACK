@@ -222,6 +222,8 @@ XNN_ENUM_ITEM(xnn_operator_type_transpose_nd_x32, "Transpose (ND, X32)")
 XNN_ENUM_ITEM(xnn_operator_type_transpose_nd_x64, "Transpose (ND, X64)")
 XNN_ENUM_ITEM(xnn_operator_type_unary_elementwise, "Unary Elementwise (NC)")
 XNN_ENUM_ITEM(xnn_operator_type_unpooling_nhwc_x32, "Unpooling (NHWC, X32)")
+XNN_ENUM_ITEM(xnn_operator_type_fully_connected_nc_qd8_bf16_qc8w,
+              "Fully Connected (NC, QD8, BF16, QC8W)")
 
 #ifdef XNN_DEFINED_ENUM_ITEM_0
 #undef XNN_DEFINED_ENUM_ITEM_0

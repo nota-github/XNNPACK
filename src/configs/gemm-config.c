@@ -59,6 +59,7 @@ static struct xnn_gemm_config qdu8_bf16_qb4w_gemm_config = {0};
 static struct xnn_gemm_config qd8_f32_qb4w_gemm_config = {0};
 static struct xnn_gemm_config qd8_f32_qc4w_gemm_config = {0};
 static struct xnn_gemm_config qd8_f32_qc2w_gemm_config = {0};
+static struct xnn_gemm_config qd8_bf16_qc8w_gemm_config = {0};
 static struct xnn_gemm_config qd8_f32_qc8w_gemm_config = {0};
 static struct xnn_gemm_config qp8_f32_qc2w_gemm_config = {0};
 static struct xnn_gemm_config qp8_f32_qc4w_gemm_config = {0};
@@ -98,6 +99,7 @@ XNN_INIT_ONCE_GUARD(qd8_f16_qc8w_igemm);
 XNN_INIT_ONCE_GUARD(qd8_f32_qb4w_gemm);
 XNN_INIT_ONCE_GUARD(qd8_f32_qc4w_gemm);
 XNN_INIT_ONCE_GUARD(qd8_f32_qc2w_gemm);
+XNN_INIT_ONCE_GUARD(qd8_bf16_qc8w_gemm);
 XNN_INIT_ONCE_GUARD(qd8_f32_qc8w_gemm);
 XNN_INIT_ONCE_GUARD(qp8_f32_qc2w_gemm);
 XNN_INIT_ONCE_GUARD(qp8_f32_qc4w_gemm);
@@ -4849,6 +4851,42 @@ static void init_qdu8_f32_qc4w_gemm_config(void) {
   #endif //XNN_ARCH_X86 || XNN_ARCH_X86_64
 }
 
+static void init_qd8_bf16_qc8w_gemm_config(void) {
+  qd8_bf16_qc8w_gemm_config.log2_input_element_size = XNN_LOG2_SIZEOF_INT8_T;
+  qd8_bf16_qc8w_gemm_config.log2_filter_element_size = XNN_LOG2_SIZEOF_INT8_T;
+  qd8_bf16_qc8w_gemm_config.log2_filter_element_bit_size = XNN_LOG2_SIZEOF_INT8_T + 3;
+  qd8_bf16_qc8w_gemm_config.bias_element_size = sizeof(float);
+  qd8_bf16_qc8w_gemm_config.pack_weights_and_biases =
+      (xnn_pack_weights_and_biases_fn)xnn_pack_qs8_weights_and_biases;
+  qd8_bf16_qc8w_gemm_config.packed_stride_weights_and_biases =
+      (xnn_packed_stride_weights_and_biases_fn)
+          xnn_packed_stride_qs8_weights_and_biases;
+  qd8_bf16_qc8w_gemm_config.pack_gemm_gio = (xnn_packw_gemm_gio_ukernel_fn) xnn_pack_qs8_gemm_gio_w;
+  qd8_bf16_qc8w_gemm_config.pack_gemm_goi = (xnn_packw_gemm_goi_ukernel_fn) xnn_pack_qs8_gemm_goi_w;
+
+  qd8_bf16_qc8w_gemm_config.init.f32 = xnn_init_f32_minmax_scalar_params;
+  qd8_bf16_qc8w_gemm_config.mr = 4;
+  qd8_bf16_qc8w_gemm_config.nr = 4;
+  qd8_bf16_qc8w_gemm_config.minmax.dqgemm[XNN_MR_TO_INDEX(1)] = XNN_INIT_HMP_DQGEMM_UKERNEL(xnn_qd8_bf16_qc8w_gemm_minmax_ukernel_1x4__scalar);
+  qd8_bf16_qc8w_gemm_config.minmax.dqgemm[XNN_MR_TO_INDEX(4)] = XNN_INIT_HMP_DQGEMM_UKERNEL(xnn_qd8_bf16_qc8w_gemm_minmax_ukernel_4x4__scalar);
+
+  #if XNN_ARCH_ARM64 && XNN_ENABLE_ARM_I8MM && XNN_ENABLE_ARM_BF16
+    const struct xnn_hardware_config* hardware_config = xnn_init_hardware_config();
+    if ((hardware_config->arch_flags & xnn_arch_arm_neon_i8mm) &&
+        (hardware_config->arch_flags & xnn_arch_arm_neon_bf16)) {
+      qd8_bf16_qc8w_gemm_config.arch = xnn_arch_arm_neon_i8mm;
+      qd8_bf16_qc8w_gemm_config.minmax.dqgemm[XNN_MR_TO_INDEX(1)] = XNN_INIT_HMP_DQGEMM_UKERNEL(xnn_qd8_bf16_qc8w_gemm_minmax_ukernel_1x16c8__neoni8mmbf16);
+      qd8_bf16_qc8w_gemm_config.minmax.dqgemm[XNN_MR_TO_INDEX(4)] = XNN_INIT_HMP_DQGEMM_UKERNEL(xnn_qd8_bf16_qc8w_gemm_minmax_ukernel_4x16c8__neoni8mmbf16);
+      qd8_bf16_qc8w_gemm_config.nr = 16;
+      qd8_bf16_qc8w_gemm_config.log2_kr = 3;
+      qd8_bf16_qc8w_gemm_config.pack_weights_and_biases = NULL;
+      qd8_bf16_qc8w_gemm_config.packed_stride_weights_and_biases = NULL;
+      qd8_bf16_qc8w_gemm_config.pack_gemm_goi = (xnn_packw_gemm_goi_ukernel_fn) xnn_qs8_packw_gemm_goi_ukernel_x16c8__neon;
+      qd8_bf16_qc8w_gemm_config.pack_gemm_gio = (xnn_packw_gemm_gio_ukernel_fn) xnn_qs8_packw_gemm_gio_ukernel_x16c8__scalar;
+    }
+  #endif  // XNN_ARCH_ARM64 && XNN_ENABLE_ARM_I8MM && XNN_ENABLE_ARM_BF16
+}
+
 static void init_qd8_f32_qc8w_gemm_config(void) {
   // Common parameters.
   qd8_f32_qc8w_gemm_config.log2_input_element_size = XNN_LOG2_SIZEOF_INT8_T;
@@ -7561,6 +7599,14 @@ const struct xnn_gemm_config* xnn_init_qdu8_f32_qc8w_gemm_config() {
   }
   XNN_INIT_ONCE(qdu8_f32_qc8w_gemm);
   return qdu8_f32_qc8w_gemm_config.arch ? &qdu8_f32_qc8w_gemm_config : NULL;
+}
+
+const struct xnn_gemm_config* xnn_init_qd8_bf16_qc8w_gemm_config() {
+  if (xnn_init_hardware_config() == NULL) {
+    return NULL;
+  }
+  XNN_INIT_ONCE(qd8_bf16_qc8w_gemm);
+  return &qd8_bf16_qc8w_gemm_config;
 }
 
 const struct xnn_gemm_config* xnn_init_qd8_f32_qc8w_gemm_config() {

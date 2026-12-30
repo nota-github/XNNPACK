@@ -392,7 +392,8 @@ OpAction GetOpActionBf16(const xnn_subgraph_t subgraph, const xnn_node& node) {
       break;
     case xnn_node_type_fully_connected: {
       const xnn_value& filter = subgraph->values[node.inputs[1]];
-      if (filter.datatype == xnn_datatype_qbint4) {
+      if (filter.datatype == xnn_datatype_qbint4 ||
+          filter.datatype == xnn_datatype_qcint8) {
         const xnn_value& input = subgraph->values[node.inputs[0]];
         const xnn_value& output = subgraph->values[node.outputs[0]];
         const bool inline_lhs_packing = node.flags & XNN_FLAG_INLINE_LHS_PACKING;
@@ -400,16 +401,20 @@ OpAction GetOpActionBf16(const xnn_subgraph_t subgraph, const xnn_node& node) {
             inline_lhs_packing ? node.packed_input_datatype : input.datatype;
         switch (packed_input_datatype) {
           case xnn_datatype_qduint8:
-            if (xnn_init_qdu8_bf16_qb4w_gemm_config() != nullptr) {
+            if (filter.datatype == xnn_datatype_qbint4 &&
+                xnn_init_qdu8_bf16_qb4w_gemm_config() != nullptr) {
               return OpAction::kTransparent;
             }
             break;
           case xnn_datatype_qdint8: {
+            const bool blockwise = filter.datatype == xnn_datatype_qbint4;
             const xnn_gemm_config* config =
-                xnn_init_qd8_bf16_qb4w_gemm_config();
+                blockwise ? xnn_init_qd8_bf16_qb4w_gemm_config()
+                          : xnn_init_qd8_bf16_qc8w_gemm_config();
             if (config != nullptr && config->arch != 0 &&
                 output.datatype == xnn_datatype_bf16 &&
-                filter.quantization.scale_type == xnn_datatype_bf16 &&
+                (!blockwise ||
+                 filter.quantization.scale_type == xnn_datatype_bf16) &&
                 (!inline_lhs_packing ||
                  input.datatype == xnn_datatype_bf16)) {
               return OpAction::kTransparent;
