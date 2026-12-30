@@ -38,9 +38,9 @@ static void qb4_packw_wrapper(benchmark::State& state,
 #undef XNN_QB4_UKERNEL
 
 #if XNN_ARCH_ARM64
-static void qd8_f16_qb4w_pack(benchmark::State& state,
-                              xnn_pack_weights_and_biases_fn pack) {
-  constexpr size_t block_size = 32;
+static void qd8_qb4w_pack(benchmark::State& state,
+                          xnn_pack_weights_and_biases_fn pack) {
+  const size_t block_size = state.range(2);
   const size_t k = state.range(0);
   const size_t n = state.range(1);
   xnn_gemm_config config = {};
@@ -67,15 +67,21 @@ static void qd8_f16_qb4w_pack(benchmark::State& state,
   state.SetItemsProcessed(state.iterations() * n * k);
 }
 
-BENCHMARK_CAPTURE(qd8_f16_qb4w_pack, reference, xnn_pack_qb4_weights_and_biases)
-    ->Args({576, 1536})
-    ->Args({1600, 1000})
-    ->Args({2048, 8192});
-BENCHMARK_CAPTURE(qd8_f16_qb4w_pack, neon_x16c8,
+BENCHMARK_CAPTURE(qd8_qb4w_pack, reference, xnn_pack_qb4_weights_and_biases)
+    ->Args({576, 1536, 32})
+    ->Args({1600, 1000, 32})
+    ->Args({2048, 8192, 32})
+    ->Args({1024, 1024, 64})
+    ->Args({1024, 3072, 128})
+    ->Args({2048, 8192, 128});
+BENCHMARK_CAPTURE(qd8_qb4w_pack, neon_x16c8,
                   xnn_pack_qb4_weights_and_biases__neon_x16c8)
-    ->Args({576, 1536})
-    ->Args({1600, 1000})
-    ->Args({2048, 8192});
+    ->Args({576, 1536, 32})
+    ->Args({1600, 1000, 32})
+    ->Args({2048, 8192, 32})
+    ->Args({1024, 1024, 64})
+    ->Args({1024, 3072, 128})
+    ->Args({2048, 8192, 128});
 #endif  // XNN_ARCH_ARM64
 
 #ifndef XNNPACK_BENCHMARK_NO_MAIN

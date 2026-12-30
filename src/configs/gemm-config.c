@@ -2896,6 +2896,7 @@ static void init_qd8_bf16_qb4w_gemm_config(void) {
         qd8_bf16_qb4w_gemm_config.nr = 16;
         qd8_bf16_qb4w_gemm_config.log2_kr = 3;
         qd8_bf16_qb4w_gemm_config.planes = 2;
+        qd8_bf16_qb4w_gemm_config.pack_weights_and_biases = xnn_pack_qb4_weights_and_biases__neon_x16c8;
       #endif  // XNN_ARCH_ARM64 && XNN_ENABLE_ARM_I8MM && XNN_ENABLE_ARM_BF16
     } else if (XNN_ENABLE_ARM_DOTPROD &&
                (hardware_config->arch_flags & xnn_arch_arm_neon_dot)) {

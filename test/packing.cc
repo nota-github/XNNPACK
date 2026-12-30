@@ -1229,7 +1229,7 @@ void CheckQb4NeonPacking(size_t nc, size_t bl, uint8_t zero_point,
                << "nc=" << nc << " bl=" << bl
                << " zp=" << static_cast<int>(zero_point) << " bias=" << has_bias
                << " flags=" << flags);
-  constexpr size_t kc = 64;
+  const size_t kc = 2 * bl;
   xnn_gemm_config config{};
   config.nr = 16;
   config.log2_kr = 3;
@@ -1242,11 +1242,14 @@ void CheckQb4NeonPacking(size_t nc, size_t bl, uint8_t zero_point,
   std::vector<float> bias(nc);
   std::iota(bias.begin(), bias.end(), 0.5f);
   std::vector<xnn_bfloat16> scales(nc * kc / bl, 1.0f);
-  // Each half of the second block contributes half an FP32 ULP at 32.
+  // Small partial sums expose changes to the order of FP32 accumulation.
   std::fill_n(weights.begin(), kc / 2, zero_point == 0 ? 0x11 : 0x99);
   scales[1] = 0x1.0p-23f;
   scales[2] = xnn_bfloat16_from_bits(0x0089);  // Subnormal BF16 after scaling.
 
+  for (size_t i = 3; i < scales.size(); ++i) {
+    scales[i] = xnn_bfloat16_from_float((i % 13 + 1) * 0.023f);
+  }
   const size_t stride = xnn_packed_stride_qb4_weights_and_biases(
       &config, kc, bl, kc / 2, sizeof(float));
   auto pack = [&](xnn_pack_weights_and_biases_fn packer) {
@@ -1261,20 +1264,23 @@ void CheckQb4NeonPacking(size_t nc, size_t bl, uint8_t zero_point,
             pack(xnn_pack_qb4_weights_and_biases));
 }
 
-TEST(PACK_QD8_F16_QB4W, neon_x16c8_matches_reference) {
+TEST(PACK_QD8_QB4W, neon_x16c8_matches_reference) {
   for (size_t nc : {16, 17, 31, 32}) {
     for (uint8_t zero_point : {uint8_t{0}, uint8_t{8}}) {
       for (bool has_bias : {false, true}) {
-        CheckQb4NeonPacking(nc, 32, zero_point, has_bias);
+        for (size_t bl : {32, 64, 96, 128, 256}) {
+          CheckQb4NeonPacking(nc, bl, zero_point, has_bias);
+        }
       }
     }
   }
 }
 
-TEST(PACK_QD8_F16_QB4W, neon_x16c8_fallback) {
+TEST(PACK_QD8_QB4W, neon_x16c8_fallback) {
   CheckQb4NeonPacking(15, 32, 8, true);
-  CheckQb4NeonPacking(16, 64, 8, true);
+  CheckQb4NeonPacking(15, 128, 0, false);
   CheckQb4NeonPacking(16, 32, 8, true, XNN_FLAG_TRANSPOSE_WEIGHTS);
+  CheckQb4NeonPacking(16, 128, 0, false, XNN_FLAG_TRANSPOSE_WEIGHTS);
 }
 #endif  // XNN_ARCH_ARM64
 
