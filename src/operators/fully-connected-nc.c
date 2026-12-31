@@ -3753,7 +3753,12 @@ reshape_fully_connected_nc_with_pack_lh_config(
   } else {
     gemm_compute->range[0] = output_channels;
     gemm_compute->range[1] = batch_size;
-    gemm_compute->tile[0] = nc;
+    if (fully_connected_op->type == xnn_operator_type_fully_connected_nc_pf32) {
+      gemm_compute->tile[0] = xnn_pf32_gemm_tile_size(
+          fully_connected_op->gemm_config, batch_size, output_channels, mr, nc);
+    } else {
+      gemm_compute->tile[0] = nc;
+    }
     gemm_compute->tile[1] = mr;
   }
   fully_connected_op->state = xnn_run_state_needs_setup;

@@ -792,7 +792,14 @@ reshape_dynamic_fully_connected_nc(
     gemm_compute->range[1] = batch_size;
     gemm_compute->range[0] = output_channels;
     gemm_compute->tile[1] = mr;
-    gemm_compute->tile[0] = nc;
+    if (dynamic_fully_connected_op->type ==
+        xnn_operator_type_dynamic_fully_connected_nc_pf32) {
+      gemm_compute->tile[0] =
+          xnn_pf32_gemm_tile_size(dynamic_fully_connected_op->gemm_config,
+                                  batch_size, output_channels, mr, nc);
+    } else {
+      gemm_compute->tile[0] = nc;
+    }
   }
 
   dynamic_fully_connected_op->state = xnn_run_state_needs_setup;
