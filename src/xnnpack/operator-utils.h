@@ -25,9 +25,8 @@ static inline void* packed_weights(struct xnn_operator* op) {
   }
 }
 
-// Get a pointer to a region to pack weights into. If weights cache is
-// available, use it, returning to a pointer to the cache's buffer, otherwise,
-// allocate and return a pointer to a new region. Returns NULL on error.
+// Return zero-initialized storage for packed weights from the weights cache
+// or a new allocation. Return NULL on error.
 XNN_INTERNAL void* xnn_get_pointer_to_write_weights(
     xnn_operator_t op, size_t aligned_weights_size);
 

@@ -335,10 +335,6 @@ static XNN_NO_SANITIZE_FUNCTION enum xnn_status create_fully_connected_nc(
     xnn_log_debug("allocated %zu bytes for packed weights in %s operator",
                   aligned_total_weights_size,
                   xnn_operator_type_to_string(operator_type));
-    if (extra_weights_bytes > 0) {
-      // TODO(b/402602597): We shouldn't need this initialization.
-      memset(weights_ptr, 0, aligned_total_weights_size);
-    }
 
     if (gemm_config->pack_weights_and_biases) {
       const void* accumulator_init = bias;
